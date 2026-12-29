@@ -2,7 +2,7 @@
 
 DeployHub deploys applications from GitHub using blue-green releases. It checks each new version before and after it receives traffic, and returns to the previous version when a check fails.
 
-**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator**. The Terraform code for AWS is written but has not been applied. See the [roadmap](docs/SPEC.md#9-roadmap).
+**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator** by default. The AWS driver and the Terraform code are written and tested offline, but have not run on a real AWS account. See the [roadmap](docs/SPEC.md#9-roadmap).
 
 ## Run it
 
@@ -27,7 +27,11 @@ Set `TEST_MONGODB_URI` to test against another MongoDB server.
 
 ## Receive real GitHub pushes
 
-GitHub must be able to reach the API. Start a tunnel to port 4000, set `PUBLIC_URL` in `backend/.env` to the tunnel's address and restart. The project's **Settings** tab shows the webhook values to enter on GitHub. A push then starts a simulated deployment.
+GitHub must be able to reach the API. Start a tunnel to port 4000, set `PUBLIC_URL` in `backend/.env` to the tunnel's address and restart. The project's **Settings** tab shows the webhook values to enter on GitHub. A push then starts a deployment.
+
+## Release to AWS
+
+See [docs/AWS-DRIVER.md](docs/AWS-DRIVER.md).
 
 ## Sample app and build pipeline
 

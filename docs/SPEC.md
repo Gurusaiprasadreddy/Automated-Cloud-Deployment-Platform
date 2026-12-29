@@ -22,7 +22,7 @@ flowchart LR
   GH -->|signed webhook| API[DeployHub API]
   GH --> GA[GitHub Actions]
   GA -->|image| ECR[Amazon ECR]
-  GA -->|signed build result| API
+  GH -->|signed build result| API
   UI[React dashboard] <-->|REST and event stream| API
   API <--> DB[(MongoDB)]
   API --> ENG[Deployment engine]
@@ -37,9 +37,9 @@ flowchart LR
 | API | Authentication, ownership checks, webhooks, event stream | Built |
 | Deployment engine | Order of release steps, health decisions, rollback, restart recovery | Built |
 | Simulated driver | Stands in for AWS in development and tests | Built |
-| AWS driver | Same interface, using ECS and Elastic Load Balancing | Planned |
+| AWS driver | Same interface, using ECS, Elastic Load Balancing and ECR ([guide](AWS-DRIVER.md)) | Built and tested against a fake AWS; not yet run on real AWS |
 | Build workflow | Test, build, verify, push to ECR ([details](CI.md)) | Built; the push to ECR is untested until AWS exists |
-| Build callback | Report the workflow's result to the engine | Planned |
+| Build result | GitHub's `workflow_run` webhook tells DeployHub how the build ended | Built |
 | Terraform | Network, cluster, load balancer, registry, CI role, budget ([details](INFRASTRUCTURE.md)) | Written and tested offline; not yet applied |
 
 ## 3. Release lifecycle (Built)
@@ -86,7 +86,8 @@ Limits today: the API must run as **one process**, because the queue worker and 
 | Collection | Main fields | Constraints |
 |---|---|---|
 | `users` | `name`, `email`, `passwordHash` | Unique `email` |
-| `projects` | `owner`, `name`, `repo{fullName, branch}`, `containerPort`, `health{…}`, `webhookSecret`, `lastVersion`, `live{slot, deployment, version, imageUri, since}` | Unique `owner + name` |
+| `projects` | `owner`, `name`, `repo{fullName, branch}`, `containerPort`, `health{…}`, `webhookSecret`, `lastVersion`, `aws{…}`, `live{driver, slot, deployment, version, imageUri, since}` | Unique `owner + name`; an AWS target belongs to one project |
+| `builds` | `project`, `sha`, `conclusion`, `url` | Unique `project + sha`; removed after 30 days |
 | `deployments` | `project`, `version`, `trigger`, `commit`, `imageUri`, `slot`, `status`, `active`, `driver`, `trafficSwitched`, `failure{stage, reason}`, `stages[]`, `durationMs`, `rollbackDurationMs`, `deliveryId` | Unique `project + version`; one `active` per project; unique `project + deliveryId` |
 | `deploymentlogs` | `deployment`, `seq`, `at`, `level`, `stage`, `message` | Unique `deployment + seq` |
 
@@ -109,7 +110,9 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 | `GET /api/deployments/:id` | One deployment |
 | `POST /api/deployments/:id/redeploy` | Release an earlier successful version again |
 | `GET /api/deployments/:id/events` | Server-Sent Events: `log`, `status`, `end` |
-| `POST /api/webhooks/github/:projectId` | GitHub push receiver |
+| `POST /api/webhooks/github/:projectId` | GitHub receiver for `push` and `workflow_run` |
+| `PUT /api/projects/:id/aws` | Set the AWS target from Terraform's `sample_app` output |
+| `GET /api/meta` | Active driver and default health settings |
 | `GET /api/health` | Health of DeployHub itself |
 
 ## 6. GitHub flow
@@ -118,7 +121,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 
 **Build (Built).** GitHub Actions tests the code, builds and verifies an image tagged with the commit SHA, and pushes it to ECR once AWS is configured. It gets AWS access through GitHub's OIDC provider, so no AWS keys are stored on GitHub.
 
-**Build callback (Planned, stage 5).** The webhook creates the deployment, which waits in `building`. The workflow calls a new endpoint with the SHA, result and image URI, signed with a project secret. The engine then continues, or fails the release if the build failed or did not report in time.
+**Build result (Built).** The push webhook creates the deployment, which waits in `building` until the image tagged with its commit appears in ECR. If the build fails, GitHub's signed `workflow_run` webhook ends the wait at once; otherwise it ends after 15 minutes. This replaced an earlier plan for a separate callback, because it needs no extra endpoint or secret.
 
 ## 7. AWS design (Written, not yet applied)
 
@@ -134,11 +137,11 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 
 **Why two ECS services.** ECS also offers built-in blue-green deployments, and task sets with an external controller. Two ordinary services keep the release and rollback decisions in DeployHub, which is what this project sets out to demonstrate, and map directly to the driver interface. The cost is more code than the built-in option.
 
-**Check early in stage 5:** a target group that no listener rule uses is not health-checked. The design keeps both groups in the rule, with the idle one at weight 0. Confirm that the idle group then reports real health before building further on it.
+**Check first on real AWS:** a target group that no listener rule uses is not health-checked. The design keeps both groups in the rule, with the idle one at weight 0. Confirm on the first real release that the idle group then reports real health.
 
 **Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. The load balancer, the services and the NAT gateway are switched off by default. A `foundation` stack keeps the registry, CI role, state bucket and budget alert; `dev` and `prod` are separate environments. See [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
 
-**Scaling.** Automatic scaling is not configured yet. It must be added with the AWS driver, because a minimum task count would otherwise start tasks in the idle slot.
+**Scaling.** Automatic scaling is not configured yet. DeployHub starts each new version with as many tasks as the running one. Scaling rules must be moved between slots during a release, because a minimum task count would otherwise start tasks in the idle slot.
 
 ## 8. Security
 
@@ -149,7 +152,8 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 | Sign-in abuse | 20 sign-in or registration attempts per address in 15 minutes | Built |
 | Webhook secrets | AES-256-GCM at rest, shown once, replaceable | Built |
 | Configuration | Validated at startup; `.env` is ignored by Git | Built |
-| AWS access | Separate IAM roles for builds, DeployHub, task start and applications, limited to project resources | Planned |
+| AWS access | Separate IAM roles for builds, DeployHub and task start, limited to project resources | Written; not yet applied |
+| Registration | Closed after the first account while DeployHub releases to AWS | Built |
 | Production secrets | AWS Secrets Manager | Planned |
 
 Signing out clears the cookie but does not revoke a copied token before it expires. Behind a load balancer, set Express `trust proxy`, or all visitors share one rate limit.
@@ -162,7 +166,7 @@ Signing out clears the cookie but does not revoke a copied token before it expir
 | 2. Platform | Accounts, projects, webhooks, dashboard; also the engine on a simulator | Tests pass; each simulated failure ends correctly | Built |
 | 3. Build pipeline | Sample application, image, workflow | A push produces a verified image; ECR push is ready to switch on | Built |
 | 4. Infrastructure | Terraform stacks | `apply` and `destroy` both run cleanly; a push publishes to ECR | Code ready; needs an AWS account |
-| 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | |
+| 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | Code ready; needs an AWS account |
 | 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | |
 | 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | |
 | 8. Evaluation | Measured results | Every row in section 10 has data | |

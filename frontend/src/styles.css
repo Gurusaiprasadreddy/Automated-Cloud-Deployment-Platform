@@ -55,8 +55,9 @@ button:disabled { opacity: 0.55; cursor: default; }
 .field { display: grid; gap: 5px; align-content: start; font-weight: 550; }
 .field small { font-weight: 400; color: var(--muted); }
 .field.inline { display: flex; align-items: center; gap: 8px; }
-input, select { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+input, select, textarea { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
 .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px; }
+textarea { font: 13px/1.5 ui-monospace, Consolas, monospace; resize: vertical; }
 summary { cursor: pointer; font-weight: 550; }
 details .columns { margin-top: 14px; }
 .actions, .deploy { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

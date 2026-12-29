@@ -1,12 +1,8 @@
 import { useState } from 'react';
 import { ErrorNote, Field } from './ui.jsx';
 
-const DEFAULTS = {
-  name: '',
-  repo: { fullName: '', branch: 'main' },
-  containerPort: 3000,
-  health: { path: '/health', intervalSeconds: 2, healthyThreshold: 3, unhealthyThreshold: 3, maxAttempts: 6, bakeSeconds: 10 },
-};
+export const blankProject = (health) => ({ name: '', repo: { fullName: '', branch: 'main' }, containerPort: 3000, health });
+
 const HEALTH_NUMBERS = [
   ['intervalSeconds', 'Seconds between checks', 60],
   ['maxAttempts', 'Checks before giving up', 60],
@@ -15,7 +11,7 @@ const HEALTH_NUMBERS = [
   ['bakeSeconds', 'Seconds to watch after going live', 1800],
 ];
 
-export function ProjectForm({ project = DEFAULTS, submitLabel, onSubmit, pending, error, children }) {
+export function ProjectForm({ project, submitLabel, onSubmit, pending, error, children }) {
   const [form, setForm] = useState(() => ({
     name: project.name,
     repo: { ...project.repo },

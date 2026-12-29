@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 /**
  * Stands in for AWS so the engine can be developed and tested offline.
- * The AWS driver (stage 5) implements the same methods:
+ * Every driver implements these methods:
  *
  *   build(ctx)            -> { imageUri }
  *   deployCandidate(ctx)  start ctx.slot running ctx.imageUri, no traffic yet
@@ -10,9 +10,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
  *   switchTraffic(ctx)    send all traffic to ctx.slot
  *   rollback(ctx)         send traffic to ctx.previous (or nowhere), stop ctx.slot
  *   retire(ctx)           stop the old slot after a successful release
+ *   findLive(project)     optional: -> { slot, imageUri } of a release DeployHub did not start, or null
  *
  * rollback and retire must be idempotent: the engine repeats them after a restart.
- * ctx = { project, deployment, slot, imageUri, previous, log }
+ * ctx = { project, deployment, slot, imageUri, previous, log, signal }
+ * signal is aborted when a step runs out of time; a driver must then stop making changes.
  */
 export class SimulatedDriver {
   name = 'simulated';

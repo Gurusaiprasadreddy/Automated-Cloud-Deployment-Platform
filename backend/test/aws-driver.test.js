@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { AwsDriver } from '../src/deployment-engine/drivers/aws.js';
+import { SimulatedDriver } from '../src/deployment-engine/drivers/simulated.js';
+import { DeploymentEngine } from '../src/deployment-engine/engine.js';
+import { Build, Deployment, Project } from '../src/models/index.js';
+import { FakeAws, awsFields, sha } from './fake-aws.js';
+import { connect, createProject, disconnect, messages, reload } from './helpers.js';
+
+before(connect);
+after(disconnect);
+
+const setup = async (options = {}) => {
+  await Project.deleteMany({}); // the AWS target is unique
+  const aws = new FakeAws();
+  const engine = new DeploymentEngine({ driver: new AwsDriver({ createClients: aws.createClients, pollMs: 1 }), secondMs: 1, ...options });
+  const project = await createProject({ aws: awsFields });
+  const start = (tag) => engine.enqueue(project._id, { trigger: 'push', ...(tag && { commit: { sha: tag } }) });
+  const deploy = async (tag, behaviour) => {
+    if (behaviour) aws.publish(tag, behaviour);
+    const d = await start(tag);
+    await engine.idle();
+    return reload(d);
+  };
+  return { aws, engine, project, start, deploy, live: async () => (await Project.findById(project._id)).live };
+};
+
+test('releases alternate between slots and stop the old one', async () => {
+  const { aws, deploy, live } = await setup();
+  const first = await deploy(sha(1), 'healthy');
+  assert.equal(first.status, 'succeeded', first.failure?.reason);
+  assert.equal(first.driver, 'aws');
+  assert.equal(aws.region, 'ap-south-1');
+  assert.deepEqual(aws.weights, { blue: 100, green: 0 });
+
+  aws.watch = true;
+  const second = await deploy(sha(2), 'healthy');
+  assert.equal(second.status, 'succeeded', second.failure?.reason);
+  assert.deepEqual(aws.weights, { blue: 0, green: 100 });
+  assert.equal(aws.image('green'), sha(2));
+  assert.equal(aws.services.blue.desired, 0);
+  assert.equal((await live()).slot, 'green');
+  assert.deepEqual(aws.outage, [], 'the slot with traffic always had a healthy task');
+});
+
+test('new versions keep the task count and the settings of the running one', async () => {
+  const { aws, deploy } = await setup();
+  await deploy(sha(1), 'healthy');
+  aws.services.blue.desired = 3;
+  await deploy(sha(2), 'healthy');
+  assert.equal(aws.services.green.desired, 3);
+  const created = aws.revisions.at(-1);
+  assert.equal(created.cpu, '256');
+  assert.deepEqual(created.containerDefinitions[0].environment, [{ name: 'PORT', value: '3000' }]);
+});
+
+test('an unhealthy version never receives traffic', async () => {
+  const { aws, deploy, live } = await setup();
+  await deploy(sha(1), 'healthy');
+  aws.watch = true;
+  aws.calls.length = 0;
+  const bad = await deploy(sha(2), 'unhealthy');
+  assert.equal(bad.status, 'rolled_back');
+  assert.equal(bad.failure.stage, 'validating');
+  assert.equal(bad.trafficSwitched, false);
+  assert.deepEqual(aws.weights, { blue: 100, green: 0 });
+  assert.equal(aws.services.green.desired, 0);
+  assert.equal((await live()).version, 1);
+  assert.deepEqual(aws.outage, []);
+  assert.ok((await messages(bad)).some((m) => m.includes('[503]')), 'the reason from AWS is logged');
+});
+
+test('a version that breaks under traffic is rolled back', async () => {
+  const { aws, deploy } = await setup();
+  await deploy(sha(1), 'healthy');
+  const bad = await deploy(sha(2), 'crash');
+  assert.equal(bad.status, 'rolled_back');
+  assert.equal(bad.failure.stage, 'baking');
+  assert.equal(bad.trafficSwitched, true);
+  assert.deepEqual(aws.weights, { blue: 100, green: 0 });
+  assert.equal(aws.services.blue.desired, 1);
+  assert.equal(aws.services.green.desired, 0);
+  // Users must be moved back before the broken tasks are stopped.
+  assert.ok(aws.calls.lastIndexOf('ModifyRule') < aws.calls.lastIndexOf('UpdateService'));
+});
+
+test('tasks that cannot start are reported with the reason from ECS', async () => {
+  const { aws, deploy } = await setup();
+  await deploy(sha(1), 'healthy');
+  const bad = await deploy(sha(2), 'no-start');
+  assert.equal(bad.status, 'rolled_back');
+  assert.equal(bad.failure.stage, 'deploying');
+  assert.match(bad.failure.reason, /circuit breaker/);
+  assert.equal(aws.traffic(), 'blue');
+});
+
+test('a release started by Terraform is adopted instead of replaced in place', async () => {
+  const { aws, deploy, live } = await setup();
+  aws.publish(sha(9), 'healthy');
+  aws.revisions[0].containerDefinitions[0].image = `${awsFields.repositoryUrl}:${sha(9)}`;
+  aws.services.blue.desired = 1;
+  aws.watch = true;
+
+  const bad = await deploy(sha(1), 'unhealthy');
+  assert.equal(bad.slot, 'green');
+  assert.equal(bad.status, 'rolled_back');
+  assert.equal(aws.services.blue.desired, 1);
+  assert.equal((await live()).version, 0);
+
+  assert.equal((await deploy(sha(2), 'healthy')).status, 'succeeded');
+  assert.equal(aws.traffic(), 'green');
+  assert.deepEqual(aws.outage, []);
+});
+
+test('the build step waits for the image, and stops early when the build fails', async () => {
+  const { aws, engine, project, start } = await setup();
+  const waiting = await start(sha(1));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal((await reload(waiting)).status, 'building');
+  aws.publish(sha(1));
+  await engine.idle();
+  assert.equal((await reload(waiting)).status, 'succeeded');
+
+  await Build.create({ project: project._id, sha: sha(2), conclusion: 'failure', url: 'https://github.com/run/2' });
+  const failed = await start(sha(2));
+  await Build.create({ project: project._id, sha: sha(3), conclusion: 'success', url: 'https://github.com/run/3' });
+  const unpublished = await start(sha(3));
+  await engine.idle();
+  assert.match((await reload(failed)).failure.reason, /ended with "failure": https:\/\/github.com\/run\/2/);
+  assert.match((await reload(unpublished)).failure.reason, /published no image/);
+  assert.equal(aws.image('blue'), sha(1), 'failed builds change nothing on AWS');
+});
+
+test('a manual deployment uses the newest published commit', async () => {
+  const { aws, deploy } = await setup();
+  aws.publish(sha(1));
+  aws.publish(sha(2));
+  aws.publish('latest');
+  const d = await deploy();
+  assert.equal(d.status, 'succeeded', d.failure?.reason);
+  assert.ok(d.imageUri.endsWith(sha(2)));
+});
+
+test('AWS errors roll back and are shown', async () => {
+  const { aws, deploy } = await setup();
+  await deploy(sha(1), 'healthy');
+  aws.fail = { RegisterTaskDefinition: Object.assign(new Error('not authorized to perform ecs:RegisterTaskDefinition'), { name: 'AccessDeniedException' }) };
+  const bad = await deploy(sha(2), 'healthy');
+  assert.equal(bad.status, 'rolled_back');
+  assert.match(bad.failure.reason, /not authorized/);
+  assert.equal(aws.traffic(), 'blue');
+});
+
+test('a step that times out stops calling AWS', async () => {
+  const { aws, engine, start } = await setup({ stepTimeoutMs: 150 });
+  const d = await start(sha(1)); // never published
+  await engine.idle();
+  assert.match((await reload(d)).failure.reason, /Timed out during building/);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const calls = aws.calls.length;
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(aws.calls.length, calls);
+});
+
+test('an interrupted release is rolled back after a restart', async () => {
+  const { aws, engine, project, deploy } = await setup();
+  await deploy(sha(1), 'healthy');
+  aws.publish(sha(2));
+  aws.services.green = { desired: 1, revision: 1 };
+  aws.weights = { blue: 0, green: 100 };
+  const stuck = await Deployment.create({
+    project: project._id, version: 2, trigger: 'push', driver: 'aws', status: 'baking', active: true, slot: 'green',
+    imageUri: 'x', trafficSwitched: true, startedAt: new Date(),
+  });
+  await engine.recover();
+  assert.equal((await reload(stuck)).status, 'rolled_back');
+  assert.deepEqual(aws.weights, { blue: 100, green: 0 });
+  assert.equal(aws.services.green.desired, 0);
+});
+
+test('switching drivers ignores the other driver\'s releases', async () => {
+  const { aws, engine, project, deploy } = await setup();
+  const simulated = new DeploymentEngine({ driver: new SimulatedDriver({ stepMs: 0 }), secondMs: 1 });
+  await simulated.enqueue(project._id, { trigger: 'manual', scenario: 'healthy' });
+  await simulated.idle();
+  const queued = await Deployment.create({ project: project._id, version: 50, trigger: 'manual', driver: 'simulated', status: 'queued' });
+  await engine.recover();
+  assert.equal((await reload(queued)).status, 'failed');
+
+  const d = await deploy(sha(1), 'healthy');
+  assert.equal(d.slot, 'blue', 'the simulated release is not treated as running on AWS');
+  assert.equal(aws.traffic(), 'blue');
+});

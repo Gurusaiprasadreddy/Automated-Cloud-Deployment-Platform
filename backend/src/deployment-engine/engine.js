@@ -51,6 +51,13 @@ export class DeploymentEngine extends EventEmitter {
 
   /** Cleans up after a crash or restart, then resumes queued work. Call once at startup. */
   async recover() {
+    const wrongDriver = { driver: { $ne: this.driver.name } };
+    await Deployment.updateMany({ ...wrongDriver, $or: [{ active: true }, { status: 'queued' }] }, {
+      active: false,
+      status: 'failed',
+      finishedAt: new Date(),
+      failure: { stage: 'queued', reason: `DeployHub was restarted with the ${this.driver.name} driver, which cannot continue this deployment` },
+    });
     for (const deployment of await Deployment.find({ active: true })) {
       const project = await Project.findById(deployment.project);
       if (!project) {
@@ -110,7 +117,8 @@ export class DeploymentEngine extends EventEmitter {
   }
 
   #context(project, deployment) {
-    const live = project.live?.deployment ? project.live.toObject() : null;
+    // A release made by another driver does not exist in this one.
+    const live = project.live?.slot && (project.live.driver ?? 'simulated') === this.driver.name ? project.live.toObject() : null;
     const ctx = {
       project,
       deployment,
@@ -131,6 +139,8 @@ export class DeploymentEngine extends EventEmitter {
         ({ imageUri: ctx.imageUri } = await this.#step(ctx, () => driver.build(ctx)));
       }
 
+      if (!ctx.previous && driver.findLive) ctx.previous = await this.#adopt(ctx);
+
       // Saved before anything is started, so recovery knows which slot to clean up.
       ctx.slot = ctx.previous ? otherSlot(ctx.previous.slot) : 'blue';
       await this.#setStatus(ctx, 'deploying', { slot: ctx.slot, imageUri: ctx.imageUri });
@@ -148,6 +158,7 @@ export class DeploymentEngine extends EventEmitter {
 
       await Project.updateOne({ _id: ctx.project._id }, {
         live: {
+          driver: driver.name,
           slot: ctx.slot,
           deployment: deployment._id,
           version: deployment.version,
@@ -169,6 +180,16 @@ export class DeploymentEngine extends EventEmitter {
       await ctx.log(`Could not stop the old release: ${err.message}`, 'warn');
     }
     await this.#finish(ctx, 'succeeded');
+  }
+
+  /** Takes over a release that is already running, so the first deployment does not replace it in place. */
+  async #adopt(ctx) {
+    const found = await this.#step(ctx, () => this.driver.findLive(ctx.project));
+    if (!found) return null;
+    const live = { ...found, driver: this.driver.name, version: 0, since: new Date() };
+    await Project.updateOne({ _id: ctx.project._id }, { live });
+    await ctx.log(`Found a release already running in ${found.slot}. It is kept as the version to roll back to.`);
+    return live;
   }
 
   /** Requires consecutive passing checks before the candidate may take traffic. */
@@ -219,7 +240,7 @@ export class DeploymentEngine extends EventEmitter {
     let status = ctx.previous ? 'rolled_back' : 'failed';
     try {
       await this.#step(ctx, () => this.driver.rollback(ctx));
-      if (ctx.previous) await ctx.log(`Version ${ctx.previous.version} is serving traffic`);
+      if (ctx.previous) await ctx.log(`${ctx.previous.version ? `Version ${ctx.previous.version}` : 'The earlier release'} is serving traffic`);
     } catch (err) {
       status = 'failed';
       await ctx.log(`Rollback failed, manual action needed: ${err.message}`, 'error');
@@ -269,12 +290,16 @@ export class DeploymentEngine extends EventEmitter {
 
   /** Runs a driver call with a time limit, so a hung call cannot block the project forever. */
   async #step(ctx, fn) {
-    const limit = new AbortController();
+    const limit = new AbortController(); // stops the timer once the call has finished
+    const work = new AbortController(); // stops the call once the time is up
+    ctx.signal = work.signal;
     try {
       return await Promise.race([
         fn(),
         sleep(this.stepTimeoutMs, undefined, { signal: limit.signal }).then(() => {
-          throw new Error(`Timed out during ${ctx.deployment.status}`);
+          const error = new Error(`Timed out during ${ctx.deployment.status}`);
+          work.abort(error);
+          throw error;
         }),
       ]);
     } finally {

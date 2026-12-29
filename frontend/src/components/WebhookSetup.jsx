@@ -5,7 +5,7 @@ export function WebhookSetup({ project, webhook }) {
     <>
       <p>
         In <a href={`https://github.com/${project.repo.fullName}/settings/hooks/new`} target="_blank" rel="noreferrer">the repository's webhook settings</a>,
-        add a webhook with these values. Choose content type <code>application/json</code> and only the push event.
+        add a webhook with these values. Choose content type <code>application/json</code>, then select the individual events <b>Pushes</b> and <b>Workflow runs</b>.
       </p>
       <CopyField label="Payload URL" value={webhook.url} />
       {webhook.secret

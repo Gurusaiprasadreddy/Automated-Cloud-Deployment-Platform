@@ -4,7 +4,7 @@ output "url" {
 }
 
 output "sample_app" {
-  description = "Identifiers the DeployHub AWS driver will need in stage 5."
+  description = "Identifiers to paste into the DeployHub project settings."
   value       = merge(module.sample_app.deployment, { cluster = aws_ecs_cluster.main.name })
 }
 
@@ -15,4 +15,9 @@ output "billed_by_the_hour" {
     var.enable_services ? "ECS tasks, while running" : "",
     var.enable_nat_gateway ? "NAT gateway" : "",
   ])
+}
+
+output "deployer_role_arn" {
+  description = "Role for DeployHub's AWS profile, or null when the services are off."
+  value       = one(module.deployer[*].role_arn)
 }

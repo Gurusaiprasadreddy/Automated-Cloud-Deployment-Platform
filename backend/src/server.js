@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
+import { AwsDriver } from './deployment-engine/drivers/aws.js';
 import { SimulatedDriver } from './deployment-engine/drivers/simulated.js';
 import { DeploymentEngine } from './deployment-engine/engine.js';
 import './models/index.js';
@@ -11,7 +12,7 @@ async function main() {
   // The engine relies on unique indexes, so they must exist before it starts.
   await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
 
-  const engine = new DeploymentEngine({ driver: new SimulatedDriver() });
+  const engine = new DeploymentEngine({ driver: config.DEPLOY_DRIVER === 'aws' ? new AwsDriver() : new SimulatedDriver() });
   await engine.recover();
 
   const server = createApp({ config, engine }).listen(config.PORT, (err) => {

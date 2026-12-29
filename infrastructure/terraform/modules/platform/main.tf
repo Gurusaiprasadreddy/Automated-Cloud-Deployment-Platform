@@ -62,3 +62,16 @@ module "monitoring" {
   load_balancer_arn_suffix  = one(module.load_balancer[*].arn_suffix)
   target_group_arn_suffixes = module.sample_app.target_group_arn_suffixes
 }
+
+# Needs services to release to, and an account that allows creating roles.
+module "deployer" {
+  source = "../deployer"
+  count  = var.enable_services && var.existing_execution_role_arn == null ? 1 : 0
+
+  name               = "${local.name}-deployer"
+  service_arns       = module.sample_app.service_arns
+  listener_rule_arn  = module.sample_app.deployment.listener_rule_arn
+  task_family        = module.sample_app.deployment.task_family
+  execution_role_arn = module.sample_app.execution_role_arn
+  repository_arn     = data.aws_ecr_repository.sample.arn
+}

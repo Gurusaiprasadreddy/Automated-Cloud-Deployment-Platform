@@ -1,5 +1,11 @@
 # Runs offline: no AWS account is contacted.
 mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-south-1" }
+  }
   mock_data "aws_availability_zones" {
     defaults = { names = ["ap-south-1a", "ap-south-1b", "ap-south-1c"] }
   }
@@ -85,8 +91,31 @@ run "everything_switched_on" {
   }
 
   assert {
-    condition     = length(output.billed_by_the_hour) == 3 && length(output.sample_app.services) == 2 && output.url != null
+    condition     = output.deployer_role_arn != null && length(output.billed_by_the_hour) == 3 && length(output.sample_app.services) == 2 && output.url != null
     error_message = "The switches must create the load balancer, both services and the NAT gateway."
+  }
+}
+
+run "deployer_can_only_change_its_own_app" {
+  state_key = "deployer"
+
+  module {
+    source = "../../modules/deployer"
+  }
+
+  variables {
+    service_arns       = ["arn:aws:ecs:ap-south-1:123456789012:service/c/blue", "arn:aws:ecs:ap-south-1:123456789012:service/c/green"]
+    listener_rule_arn  = "arn:aws:elasticloadbalancing:ap-south-1:123456789012:listener-rule/app/x/1/2/3"
+    task_family        = "sample-app-test"
+    execution_role_arn = "arn:aws:iam::123456789012:role/execution"
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.release.policy).Statement :
+      s.Sid == "Read" || !contains(flatten([s.Resource]), "*")
+    ])
+    error_message = "Every action that changes something must name its resources."
   }
 }
 

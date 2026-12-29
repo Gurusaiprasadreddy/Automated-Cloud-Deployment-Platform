@@ -1,10 +1,12 @@
 import express, { Router } from 'express';
 import mongoose from 'mongoose';
 import { HttpError } from '../middleware/errors.js';
-import { Deployment, Project } from '../models/index.js';
+import { Build, Deployment, Project } from '../models/index.js';
 import { decrypt, verifySignature } from '../services/crypto.js';
 
-/** Receives GitHub push webhooks. Must be mounted before express.json(): the signature covers the raw bytes. */
+const BUILD_WORKFLOW = '.github/workflows/build.yml';
+
+/** Receives GitHub push and workflow_run webhooks. Must be mounted before express.json(): the signature covers the raw bytes. */
 export function webhookRoutes({ config, engine }) {
   const router = Router();
 
@@ -18,7 +20,7 @@ export function webhookRoutes({ config, engine }) {
 
     const event = req.get('X-GitHub-Event');
     if (event === 'ping') return res.json({ ok: true });
-    if (event !== 'push') return res.json({ ignored: `event ${event}` });
+    if (!['push', 'workflow_run'].includes(event)) return res.json({ ignored: `event ${event}` });
 
     let payload;
     try {
@@ -29,8 +31,19 @@ export function webhookRoutes({ config, engine }) {
     if (payload.repository?.full_name?.toLowerCase() !== project.repo.fullName.toLowerCase()) {
       return res.json({ ignored: 'different repository' });
     }
+    if (event === 'workflow_run') {
+      const run = payload.workflow_run;
+      const relevant = payload.action === 'completed' && run?.event === 'push'
+        && run.head_branch === project.repo.branch && run.path?.split('@')[0] === BUILD_WORKFLOW;
+      if (!relevant) return res.json({ ignored: 'not a finished build of this branch' });
+      // Overwrites an earlier attempt, so re-running a failed build works.
+      await Build.updateOne({ project: project._id, sha: run.head_sha }, { conclusion: run.conclusion, url: run.html_url }, { upsert: true });
+      return res.json({ ok: true });
+    }
     if (payload.ref !== `refs/heads/${project.repo.branch}`) return res.json({ ignored: 'different branch' });
     if (payload.deleted || !payload.head_commit) return res.json({ ignored: 'no commit to deploy' });
+
+    if (engine.driver.name === 'aws' && !project.aws?.listenerRuleArn) return res.json({ ignored: 'project has no AWS target' });
 
     // GitHub may deliver the same event more than once.
     const deliveryId = req.get('X-GitHub-Delivery');

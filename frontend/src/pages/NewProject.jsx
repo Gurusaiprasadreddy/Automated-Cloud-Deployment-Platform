@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ProjectForm } from '../components/ProjectForm.jsx';
+import { blankProject, ProjectForm } from '../components/ProjectForm.jsx';
+import { ErrorNote } from '../components/ui.jsx';
 import { WebhookSetup } from '../components/WebhookSetup.jsx';
 import { api } from '../services/api.js';
-import { useAction, useTitle } from '../services/hooks.js';
+import { useAction, useResource, useTitle } from '../services/hooks.js';
 
 export function NewProject() {
   useTitle('New project');
   const [created, setCreated] = useState(null);
+  const meta = useResource('/meta');
   const { run, pending, error } = useAction(async (body) => setCreated(await api.post('/projects', body)));
 
   if (created) {
@@ -26,9 +28,10 @@ export function NewProject() {
     <>
       <h1>New project</h1>
       <div className="panel">
-        <ProjectForm submitLabel="Create project" onSubmit={run} pending={pending} error={error}>
+        <ErrorNote error={meta.error} />
+        {meta.data && <ProjectForm project={blankProject(meta.data.healthDefaults)} submitLabel="Create project" onSubmit={run} pending={pending} error={error}>
           <Link className="button" to="/">Cancel</Link>
-        </ProjectForm>
+        </ProjectForm>}
       </div>
     </>
   );

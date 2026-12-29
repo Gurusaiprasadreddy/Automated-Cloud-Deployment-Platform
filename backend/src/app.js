@@ -7,7 +7,7 @@ import { requireAuth } from './middleware/auth.js';
 import { errorHandler, HttpError } from './middleware/errors.js';
 import { authRoutes } from './routes/auth.js';
 import { deploymentRoutes } from './routes/deployments.js';
-import { projectRoutes } from './routes/projects.js';
+import { healthDefaults, projectRoutes } from './routes/projects.js';
 
 export function createApp({ config, engine, authLimit = 20 }) {
   const deps = { config, engine, authLimit };
@@ -18,6 +18,7 @@ export function createApp({ config, engine, authLimit = 20 }) {
     const ok = mongoose.connection.readyState === 1;
     res.status(ok ? 200 : 503).json({ ok });
   });
+  app.get('/api/meta', (req, res) => res.json({ driver: engine.driver.name, healthDefaults: healthDefaults(engine.driver.name) }));
   app.use('/api/webhooks', webhookRoutes(deps));
 
   app.use(express.json({ limit: '100kb' }), cookieParser());

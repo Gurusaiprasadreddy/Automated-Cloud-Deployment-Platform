@@ -16,6 +16,7 @@ infrastructure/terraform/
 │   ├── load-balancer/    Application Load Balancer, listener, security group
 │   ├── app/              target groups, traffic rule, task definition, services, role, logs
 │   ├── monitoring/       SNS topic and CloudWatch alarms
+│   ├── deployer/         role that lets DeployHub release one application
 │   ├── registry/         ECR repository and its lifecycle policy
 │   └── github-oidc/      sign-in and role for GitHub Actions
 └── .trivyignore          accepted security findings, each with a reason
@@ -95,6 +96,8 @@ terraform apply tfplan
 ```
 
 This creates the free parts. To run the application, set `enable_load_balancer` and `enable_services` to `true` and `initial_image_tag` to a published commit SHA, then plan and apply again. Open the printed `url` with `/api/version` at the end; it can take a few minutes to answer.
+
+To let DeployHub make the releases, continue with [AWS-DRIVER.md](AWS-DRIVER.md).
 
 `initial_image_tag` only counts when the services are first created. Afterwards DeployHub controls the image, the number of tasks and the traffic split, and Terraform leaves them alone.
 

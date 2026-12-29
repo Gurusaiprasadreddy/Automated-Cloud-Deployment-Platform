@@ -74,7 +74,7 @@ export function Deployment() {
     ['Started', dateTime(d.startedAt)],
     ['Duration', d.durationMs != null && duration(d.durationMs)],
     ['Rollback took', d.rollbackDurationMs != null && duration(d.rollbackDurationMs)],
-    ['Ran on', d.driver === 'simulated' ? 'Simulator, not AWS' : d.driver],
+    ['Ran on', d.driver === 'simulated' ? 'Simulator, not AWS' : 'AWS'],
   ].filter(([, value]) => value);
   return (
     <>

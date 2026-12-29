@@ -21,13 +21,14 @@ export function deploymentRoutes({ engine }) {
 
   router.get('/:id', async (req, res) => {
     const { deployment, project } = await findDeployment(req);
-    res.json({ deployment, project: { _id: project._id, name: project.name, repo: project.repo, live: project.live } });
+    res.json({ deployment, project: { _id: project._id, name: project.name } });
   });
 
   /** Releases an earlier successful version again, reusing its image. This is the manual rollback. */
   router.post('/:id/redeploy', async (req, res) => {
     const { deployment, project } = await findDeployment(req);
     if (deployment.status !== 'succeeded') throw new HttpError(409, 'Only successful releases can be deployed again');
+    if (deployment.driver !== engine.driver.name) throw new HttpError(409, `This version was released on the ${deployment.driver} driver`);
     const created = await engine.enqueue(project._id, {
       trigger: 'redeploy',
       triggeredBy: req.user.name,

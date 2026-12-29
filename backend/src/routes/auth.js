@@ -19,7 +19,7 @@ const loginSchema = z.object({ email, password: z.string().min(1).max(200) });
 
 const publicUser = (u) => ({ id: u._id, name: u.name, email: u.email });
 
-export function authRoutes({ config, authLimit }) {
+export function authRoutes({ config, engine, authLimit }) {
   const router = Router();
   const limiter = rateLimit({
     windowMs: 15 * 60_000,
@@ -33,6 +33,10 @@ export function authRoutes({ config, authLimit }) {
 
   router.post('/register', limiter, async (req, res) => {
     const { name, email, password } = parse(registerSchema, req.body);
+    // Accounts can release to real infrastructure in this mode, so strangers must not be able to sign up.
+    if (engine.driver.name === 'aws' && await User.exists({})) {
+      throw new HttpError(403, 'Registration is closed while DeployHub is connected to AWS');
+    }
     try {
       const user = await User.create({ name, email, passwordHash: await bcrypt.hash(password, HASH_ROUNDS) });
       startSession(res, user, config);

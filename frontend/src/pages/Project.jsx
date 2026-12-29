@@ -29,7 +29,7 @@ function Slots({ live, current }) {
             {candidate && !isLive ? (
               <><strong>v{candidate.version}</strong><StatusBadge status={candidate.status} />{hasTraffic && <span>Receiving all traffic</span>}</>
             ) : isLive ? (
-              <><strong>v{live.version}</strong><span>{candidateHasTraffic ? 'On standby for rollback' : 'Receiving all traffic'}</span></>
+              <><strong>{live.version ? `v${live.version}` : 'Earlier release'}</strong><span>{candidateHasTraffic ? 'On standby for rollback' : 'Receiving all traffic'}</span></>
             ) : (
               <><strong className="muted">Empty</strong><span className="muted">The next release starts here{live?.slot || slot === 'blue' ? '' : ' after blue'}</span></>
             )}
@@ -40,7 +40,7 @@ function Slots({ live, current }) {
   );
 }
 
-function DeployControls({ projectId, driver, onDeployed }) {
+function DeployControls({ projectId, driver, ready, onDeployed }) {
   const [scenario, setScenario] = useState('healthy');
   const { run, pending, error } = useAction(async () => {
     await api.post(`/projects/${projectId}/deployments`, driver === 'simulated' ? { scenario } : {});
@@ -55,7 +55,7 @@ function DeployControls({ projectId, driver, onDeployed }) {
           </select>
         </label>
       )}
-      <button className="primary" onClick={run} disabled={pending}>Deploy</button>
+      <button className="primary" onClick={run} disabled={pending || !ready}>{driver === 'aws' ? 'Deploy newest image' : 'Deploy'}</button>
       <ErrorNote error={error} />
     </div>
   );
@@ -90,6 +90,36 @@ function History({ deployments, liveId, onRedeploy }) {
   );
 }
 
+function AwsTarget({ project, onSaved }) {
+  const [text, setText] = useState('');
+  const { run, pending, error } = useAction(async () => {
+    let target;
+    try {
+      target = JSON.parse(text);
+    } catch {
+      throw new Error('This is not valid JSON. Copy the whole output, including the braces.');
+    }
+    await api.put(`/projects/${project._id}/aws`, target);
+    setText('');
+    onSaved();
+  });
+  return (
+    <div className="panel"><h2>AWS target</h2>
+      {project.aws
+        ? <p>Releases go to <b>{project.aws.services.blue}</b> and <b>{project.aws.services.green}</b> in cluster <b>{project.aws.cluster}</b>.</p>
+        : <p>Tell DeployHub where to release.</p>}
+      <form className="form" onSubmit={(e) => { e.preventDefault(); run(); }}>
+        <label className="field"><span>Terraform output</span>
+          <textarea rows={6} required spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+          <small>In the environment's Terraform folder, run <code>terraform output -json sample_app</code> and paste the result.</small>
+        </label>
+        <ErrorNote error={error} />
+        <div className="actions"><button disabled={pending}>{project.aws ? 'Replace target' : 'Save target'}</button></div>
+      </form>
+    </div>
+  );
+}
+
 function Settings({ data, reload }) {
   const { project } = data;
   const navigate = useNavigate();
@@ -112,6 +142,7 @@ function Settings({ data, reload }) {
   });
   return (
     <>
+      {data.driver === 'aws' && <AwsTarget project={project} onSaved={reload} />}
       <div className="panel"><h2>GitHub webhook</h2>
         <WebhookSetup project={project} webhook={webhook} />
         <ErrorNote error={rotate.error} />
@@ -146,14 +177,16 @@ export function Project() {
 
   if (!data) return error ? <ErrorNote error={error} /> : <p className="muted">Loading…</p>;
   const { project, stats, driver } = data;
+  const needsTarget = driver === 'aws' && !project.aws;
   return (
     <>
       <nav className="crumbs"><Link to="/">Projects</Link></nav>
       <header className="page-head">
         <div><h1>{project.name}</h1><p className="muted">{project.repo.fullName}, branch {project.repo.branch}</p></div>
-        <DeployControls projectId={id} driver={driver} onDeployed={refresh} />
+        <DeployControls projectId={id} driver={driver} ready={!needsTarget} onDeployed={refresh} />
       </header>
       <ErrorNote error={error ?? history.error} />
+      {needsTarget && <p className="warn-note">This project has no AWS target yet. Add it under Settings to start deploying.</p>}
       <div className="tabs" role="group" aria-label="Project sections">
         {[['releases', 'Releases'], ['settings', 'Settings']].map(([key, label]) => (
           <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>

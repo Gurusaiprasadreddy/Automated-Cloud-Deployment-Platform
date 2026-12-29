@@ -7,7 +7,7 @@ const schema = z.object({
   JWT_SECRET: z.string().min(32),
   ENCRYPTION_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'must be 64 hex characters'),
   PUBLIC_URL: z.url().default('http://localhost:4000'),
-  DEPLOY_DRIVER: z.enum(['simulated']).default('simulated'),
+  DEPLOY_DRIVER: z.enum(['simulated', 'aws']).default('simulated'),
 });
 
 export function loadConfig(env = process.env) {

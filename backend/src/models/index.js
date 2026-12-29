@@ -27,8 +27,18 @@ const projectSchema = new Schema({
   },
   webhookSecret: { type: String, required: true, select: false }, // encrypted
   lastVersion: { type: Number, default: 0 },
+  // Where the AWS driver releases to, taken from Terraform's sample_app output.
+  aws: {
+    cluster: String,
+    services: { blue: String, green: String },
+    targetGroupArns: { blue: String, green: String },
+    listenerRuleArn: String,
+    taskFamily: String,
+    repositoryUrl: String,
+  },
   // The release currently receiving traffic. Only the engine writes this.
   live: {
+    driver: String,
     slot: { type: String, enum: ['blue', 'green'] },
     deployment: ref('Deployment'),
     version: Number,
@@ -37,6 +47,8 @@ const projectSchema = new Schema({
   },
 }, { timestamps: true });
 projectSchema.index({ owner: 1, name: 1 }, { unique: true });
+// Two projects releasing to the same services would undo each other's work.
+projectSchema.index({ 'aws.listenerRuleArn': 1 }, { unique: true, partialFilterExpression: { 'aws.listenerRuleArn': { $type: 'string' } } });
 export const Project = mongoose.model('Project', projectSchema);
 
 export const STATUSES = [
@@ -73,6 +85,17 @@ deploymentSchema.index({ project: 1, version: -1 }, { unique: true });
 deploymentSchema.index({ project: 1 }, { name: 'one_active_per_project', unique: true, partialFilterExpression: { active: true } });
 deploymentSchema.index({ project: 1, deliveryId: 1 }, { unique: true, partialFilterExpression: { deliveryId: { $type: 'string' } } });
 export const Deployment = mongoose.model('Deployment', deploymentSchema);
+
+// Results of GitHub Actions runs. They can arrive before the deployment that needs them.
+const buildSchema = new Schema({
+  project: { ...ref('Project'), required: true },
+  sha: { type: String, required: true },
+  conclusion: { type: String, required: true },
+  url: String,
+}, { timestamps: true });
+buildSchema.index({ project: 1, sha: 1 }, { unique: true });
+buildSchema.index({ updatedAt: 1 }, { expireAfterSeconds: 30 * 24 * 3600 });
+export const Build = mongoose.model('Build', buildSchema);
 
 const logSchema = new Schema({
   deployment: { ...ref('Deployment'), required: true },
