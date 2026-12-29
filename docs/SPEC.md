@@ -40,7 +40,7 @@ flowchart LR
 | AWS driver | Same interface, using ECS and Elastic Load Balancing | Planned |
 | Build workflow | Test, build, verify, push to ECR ([details](CI.md)) | Built; the push to ECR is untested until AWS exists |
 | Build callback | Report the workflow's result to the engine | Planned |
-| Terraform | Network, cluster, load balancer, registry, IAM, alarms | Planned |
+| Terraform | Network, cluster, load balancer, registry, CI role, budget ([details](INFRASTRUCTURE.md)) | Written and tested offline; not yet applied |
 
 ## 3. Release lifecycle (Built)
 
@@ -120,23 +120,25 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 
 **Build callback (Planned, stage 5).** The webhook creates the deployment, which waits in `building`. The workflow calls a new endpoint with the SHA, result and image URI, signed with a project secret. The engine then continues, or fails the release if the build failed or did not report in time.
 
-## 7. AWS design (Planned)
+## 7. AWS design (Written, not yet applied)
 
 | Resource | Design |
 |---|---|
 | Network | One VPC, two availability zones, public subnets |
-| Load balancer | One shared ALB; each project has a host-name rule |
+| Load balancer | One shared ALB, HTTP only; each project has its own rule, by host name once a domain exists |
 | Compute | One ECS cluster; each project has a `blue` and a `green` Fargate service |
 | Traffic | The rule forwards to both target groups with weights 100/0; a switch swaps the weights |
 | Registry | One ECR repository per project, immutable tags, image scanning, a lifecycle rule for old images |
 | Logs | One CloudWatch log group per project with 14-day retention |
-| Alerts | SNS topic for rollbacks and alarms |
+| Alerts | SNS topic for rollbacks and alarms (planned, stage 7) |
 
 **Why two ECS services.** ECS also offers built-in blue-green deployments, and task sets with an external controller. Two ordinary services keep the release and rollback decisions in DeployHub, which is what this project sets out to demonstrate, and map directly to the driver interface. The cost is more code than the built-in option.
 
 **Check early in stage 5:** a target group that no listener rule uses is not health-checked. The design keeps both groups in the rule, with the idle one at weight 0. Confirm that the idle group then reports real health before building further on it.
 
-**Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. Create an AWS Budget alert before the first `terraform apply`, and run `terraform destroy` after each session.
+**Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. Two Terraform stacks separate what is kept (registry, CI role, budget alert) from what is billed by the hour. Destroy the second after each session.
+
+**Scaling.** Automatic scaling is not configured yet. It must be added with the AWS driver, because a minimum task count would otherwise start tasks in the idle slot.
 
 ## 8. Security
 
@@ -159,7 +161,7 @@ Signing out clears the cookie but does not revoke a copied token before it expir
 | 1. Design | This specification | Reviewed | Draft |
 | 2. Platform | Accounts, projects, webhooks, dashboard; also the engine on a simulator | Tests pass; each simulated failure ends correctly | Built |
 | 3. Build pipeline | Sample application, image, workflow | A push produces a verified image; ECR push is ready to switch on | Built |
-| 4. Infrastructure | Terraform modules | `apply` and `destroy` both run cleanly; a push publishes to ECR | Next |
+| 4. Infrastructure | Terraform stacks | `apply` and `destroy` both run cleanly; a push publishes to ECR | Code ready; needs an AWS account |
 | 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | |
 | 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | |
 | 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | |

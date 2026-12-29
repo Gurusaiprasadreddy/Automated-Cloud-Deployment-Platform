@@ -6,9 +6,10 @@
 |---|---|---|---|
 | 1 | Test DeployHub | Backend tests with MongoDB, dashboard build | No |
 | 1 | Build and verify image | Sample app tests, Docker build, checks on the running container | No |
+| 1 | Check Terraform | Format, validation and offline tests of both stacks | No |
 | 2 | Publish to Amazon ECR | Pushes the verified image, tagged with the full commit SHA | Yes |
 
-Stage 2 is skipped until the three variables below exist. It never runs for pull requests or other branches. It publishes the exact image that stage 1 verified, without rebuilding it.
+Stage 2 is skipped until three GitHub variables exist. It never runs for pull requests or other branches. It publishes the exact image that stage 1 verified, without rebuilding it.
 
 ## Sample application
 
@@ -50,70 +51,10 @@ bash scripts/verify-image.sh sample-app:local local-test
 
 ## Turn on publishing to ECR
 
-Do this in stage 4, when the AWS resources exist. No AWS access key is needed at any point.
+No AWS access key is stored on GitHub. The workflow proves its identity to AWS and receives credentials that expire.
 
-**1. AWS resources**
+1. Create the `foundation` stack as described in [INFRASTRUCTURE.md](INFRASTRUCTURE.md). It creates the repository and a role that only this repository's `main` branch can use.
+2. Add its three `github_variables` on GitHub under Settings > Secrets and variables > Actions > **Variables**: `AWS_REGION`, `AWS_ROLE_ARN` and `ECR_REPOSITORY`. They are settings, not secrets.
+3. Run the **Build** workflow from the Actions tab, or push to `main`. The run summary shows the image address. Running it again for the same commit does not push twice.
 
-- An ECR repository with **immutable tags**.
-- An IAM OIDC provider with URL `https://token.actions.githubusercontent.com` and audience `sts.amazonaws.com`.
-- An IAM role with the two policies below. Replace `ACCOUNT`, `REGION` and `REPOSITORY`.
-
-Trust policy, which admits only the `main` branch of this repository:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [{
-    "Effect": "Allow",
-    "Principal": { "Federated": "arn:aws:iam::ACCOUNT:oidc-provider/token.actions.githubusercontent.com" },
-    "Action": "sts:AssumeRoleWithWebIdentity",
-    "Condition": {
-      "StringEquals": {
-        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": "repo:Gurusaiprasadreddy@144678203/Automated-Cloud-Deployment-Platform@1517019899:ref:refs/heads/main"
-      }
-    }
-  }]
-}
-```
-
-The numbers are GitHub's permanent IDs for the owner and the repository. [GitHub includes them](https://docs.github.com/en/actions/reference/security/oidc) for repositories created after 15 July 2026. Many guides show the older form without them, which would be refused here.
-
-Permissions policy:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    { "Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*" },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "ecr:BatchCheckLayerAvailability",
-        "ecr:BatchGetImage",
-        "ecr:CompleteLayerUpload",
-        "ecr:InitiateLayerUpload",
-        "ecr:PutImage",
-        "ecr:UploadLayerPart"
-      ],
-      "Resource": "arn:aws:ecr:REGION:ACCOUNT:repository/REPOSITORY"
-    }
-  ]
-}
-```
-
-**2. GitHub variables**
-
-In the repository, open Settings > Secrets and variables > Actions > **Variables** and add:
-
-| Variable | Example |
-|---|---|
-| `AWS_REGION` | `ap-south-1` |
-| `AWS_ROLE_ARN` | `arn:aws:iam::123456789012:role/deployhub-ci` |
-| `ECR_REPOSITORY` | `deployhub/sample-app` |
-
-These are settings, not secrets. The role can only be used by a workflow on this repository's `main` branch.
-
-**3. Publish**
-
-Run the **Build** workflow from the Actions tab, or push to `main`. The run summary shows the image address. Running it again for the same commit does not push twice.
+The role trusts a subject that contains numbers, such as `repo:Owner@123/Repo@456:ref:refs/heads/main`. They are GitHub's permanent IDs, which [GitHub includes](https://docs.github.com/en/actions/reference/security/oidc) for repositories created after 15 July 2026. Many guides show the older form without them, which would be refused here.

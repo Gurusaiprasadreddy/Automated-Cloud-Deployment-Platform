@@ -1,0 +1,3 @@
+# Copy to terraform.tfvars, which Git ignores.
+initial_image_tag = "full commit SHA that CI published"
+allowed_cidrs     = ["203.0.113.10/32"] # your public IP address

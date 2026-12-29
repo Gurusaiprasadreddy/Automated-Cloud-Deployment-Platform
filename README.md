@@ -2,7 +2,7 @@
 
 DeployHub deploys applications from GitHub using blue-green releases. It checks each new version before and after it receives traffic, and returns to the previous version when a check fails.
 
-**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator**; nothing is created on AWS yet. See the [roadmap](docs/SPEC.md#9-roadmap).
+**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator**. The Terraform code for AWS is written but has not been applied. See the [roadmap](docs/SPEC.md#9-roadmap).
 
 ## Run it
 
@@ -33,6 +33,10 @@ GitHub must be able to reach the API. Start a tunnel to port 4000, set `PUBLIC_U
 
 `sample-app/` is the containerised application DeployHub will deploy. GitHub Actions tests it, builds its image and checks the running container. See [docs/CI.md](docs/CI.md) for local commands and for turning on Amazon ECR publishing.
 
+## AWS infrastructure
+
+[docs/INFRASTRUCTURE.md](docs/INFRASTRUCTURE.md) explains how to create it, what it costs and how to remove it.
+
 ## Layout
 
 | Path | Contents |
@@ -43,4 +47,5 @@ GitHub must be able to reach the API. Start a tunnel to port 4000, set `PUBLIC_U
 | `frontend/src/` | React dashboard |
 | `sample-app/` | Example application, Dockerfile and image checks |
 | `.github/workflows/build.yml` | Build pipeline |
-| `docs/` | [Specification](docs/SPEC.md) and [pipeline guide](docs/CI.md) |
+| `infrastructure/terraform/` | AWS stacks: `foundation` to keep, `platform` to destroy after use |
+| `docs/` | [Specification](docs/SPEC.md), [pipeline guide](docs/CI.md) and [infrastructure guide](docs/INFRASTRUCTURE.md) |
