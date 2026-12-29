@@ -1,0 +1,86 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+const ref = (model) => ({ type: Schema.Types.ObjectId, ref: model });
+
+export const User = mongoose.model('User', new Schema({
+  name: { type: String, required: true },
+  email: { type: String, required: true, unique: true, lowercase: true },
+  passwordHash: { type: String, required: true, select: false },
+}, { timestamps: true }));
+
+const projectSchema = new Schema({
+  owner: { ...ref('User'), required: true },
+  name: { type: String, required: true },
+  repo: {
+    fullName: { type: String, required: true }, // "owner/name"
+    branch: { type: String, required: true },
+  },
+  containerPort: { type: Number, required: true },
+  health: {
+    path: { type: String, required: true },
+    intervalSeconds: { type: Number, required: true },
+    healthyThreshold: { type: Number, required: true },   // consecutive passes before traffic moves
+    unhealthyThreshold: { type: Number, required: true }, // consecutive failures that trigger rollback
+    maxAttempts: { type: Number, required: true },
+    bakeSeconds: { type: Number, required: true },        // watch period after the traffic switch
+  },
+  webhookSecret: { type: String, required: true, select: false }, // encrypted
+  lastVersion: { type: Number, default: 0 },
+  // The release currently receiving traffic. Only the engine writes this.
+  live: {
+    slot: { type: String, enum: ['blue', 'green'] },
+    deployment: ref('Deployment'),
+    version: Number,
+    imageUri: String,
+    since: Date,
+  },
+}, { timestamps: true });
+projectSchema.index({ owner: 1, name: 1 }, { unique: true });
+export const Project = mongoose.model('Project', projectSchema);
+
+export const STATUSES = [
+  'queued', 'building', 'deploying', 'validating', 'switching', 'baking',
+  'succeeded', 'rolling_back', 'rolled_back', 'failed',
+];
+export const TERMINAL = ['succeeded', 'rolled_back', 'failed'];
+export const SCENARIOS = ['healthy', 'build_failure', 'unhealthy', 'crash_after_switch'];
+
+const deploymentSchema = new Schema({
+  project: { ...ref('Project'), required: true },
+  version: { type: Number, required: true },
+  trigger: { type: String, enum: ['push', 'manual', 'redeploy'], required: true },
+  triggeredBy: String,
+  commit: { sha: String, message: String, author: String },
+  sourceVersion: Number, // redeploy only: the version whose image is reused
+  driver: { type: String, required: true }, // keeps simulated results separable from AWS results
+  scenario: { type: String, enum: SCENARIOS }, // simulated driver only
+  deliveryId: String, // GitHub delivery, for idempotency
+  status: { type: String, enum: STATUSES, default: 'queued' },
+  active: { type: Boolean, default: false }, // true while the engine is working on it
+  slot: { type: String, enum: ['blue', 'green'] },
+  imageUri: String,
+  trafficSwitched: { type: Boolean, default: false },
+  failure: { stage: String, reason: String },
+  stages: [{ _id: false, status: String, at: Date }],
+  startedAt: Date,
+  finishedAt: Date,
+  durationMs: Number,
+  rollbackDurationMs: Number,
+}, { timestamps: true });
+deploymentSchema.index({ project: 1, version: -1 }, { unique: true });
+// The database itself guarantees at most one running deployment per project.
+deploymentSchema.index({ project: 1 }, { name: 'one_active_per_project', unique: true, partialFilterExpression: { active: true } });
+deploymentSchema.index({ project: 1, deliveryId: 1 }, { unique: true, partialFilterExpression: { deliveryId: { $type: 'string' } } });
+export const Deployment = mongoose.model('Deployment', deploymentSchema);
+
+const logSchema = new Schema({
+  deployment: { ...ref('Deployment'), required: true },
+  seq: { type: Number, required: true },
+  at: { type: Date, required: true },
+  level: { type: String, enum: ['info', 'warn', 'error'], required: true },
+  stage: String,
+  message: { type: String, required: true },
+});
+logSchema.index({ deployment: 1, seq: 1 }, { unique: true });
+export const DeploymentLog = mongoose.model('DeploymentLog', logSchema);

@@ -1,0 +1,118 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  # Every commit on main must get its image; outdated pull request runs can stop.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: 24
+
+jobs:
+  # Stage 1: needs no AWS access.
+  platform:
+    name: Test DeployHub
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mongodb:
+        image: mongo:8
+        ports: ['27017:27017']
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  image:
+    name: Build and verify image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: sample-app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: sample-app/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Build image
+        run: docker build --pull --build-arg "GIT_SHA=$GITHUB_SHA" -t "sample-app:$GITHUB_SHA" .
+      - name: Verify image
+        run: bash scripts/verify-image.sh "sample-app:$GITHUB_SHA" "$GITHUB_SHA"
+      - name: Save image
+        if: github.event_name != 'pull_request'
+        run: docker save "sample-app:$GITHUB_SHA" | gzip > "$RUNNER_TEMP/image.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  # Stage 2: skipped until the three repository variables exist. See docs/CI.md.
+  publish:
+    name: Publish to Amazon ECR
+    needs: [platform, image]
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      vars.AWS_REGION != '' && vars.AWS_ROLE_ARN != '' && vars.ECR_REPOSITORY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # lets this job ask GitHub for a short-lived identity token
+    env:
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+    steps:
+      # The same image that was verified above, not a rebuild.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Push image
+        run: |
+          set -euo pipefail
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          target="$registry/$ECR_REPOSITORY:$GITHUB_SHA"
+
+          # Tags are immutable, so a re-run must not push the same commit again.
+          found=$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=$GITHUB_SHA" --query 'length(images)' --output text)
+          if [ "$found" = 0 ]; then
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+            gunzip -c image.tar.gz | docker load
+            docker tag "sample-app:$GITHUB_SHA" "$target"
+            docker push "$target"
+          else
+            echo "This commit is already published"
+          fi
+          echo "Image: \`$target\`" >> "$GITHUB_STEP_SUMMARY"

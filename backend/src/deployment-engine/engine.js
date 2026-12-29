@@ -1,0 +1,284 @@
+import { EventEmitter } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Deployment, DeploymentLog, Project } from '../models/index.js';
+
+class StageError extends Error {
+  constructor(stage, message) {
+    super(message);
+    this.stage = stage;
+  }
+}
+
+const otherSlot = (slot) => (slot === 'blue' ? 'green' : 'blue');
+
+/**
+ * Runs deployments: one at a time per project, projects in parallel.
+ *
+ * queued > building > deploying > validating > switching > baking > succeeded
+ * Any failure once a candidate exists: rolling_back > rolled_back (or failed,
+ * when there was no earlier release to fall back to).
+ *
+ * Emits `deployment:<id>` with { type: 'log' | 'status', data }.
+ */
+export class DeploymentEngine extends EventEmitter {
+  #running = new Map(); // projectId -> promise
+  #wanted = new Set();  // projectIds with work that may be queued
+  #seq = new Map();     // deploymentId -> last log sequence number
+  #stopping = false;
+
+  constructor({ driver, secondMs = 1000, stepTimeoutMs = 15 * 60_000 }) {
+    super();
+    this.setMaxListeners(0);
+    this.driver = driver;
+    this.secondMs = secondMs; // tests shrink this
+    this.stepTimeoutMs = stepTimeoutMs;
+  }
+
+  /** Records a deployment and starts it as soon as the project is free. */
+  async enqueue(projectId, fields) {
+    const project = await Project.findByIdAndUpdate(projectId, { $inc: { lastVersion: 1 } }, { returnDocument: 'after' });
+    if (!project) throw new Error('Project no longer exists');
+    const deployment = await Deployment.create({
+      ...fields,
+      project: project._id,
+      version: project.lastVersion,
+      driver: this.driver.name,
+      stages: [{ status: 'queued', at: new Date() }],
+    });
+    this.#kick(String(project._id));
+    return deployment;
+  }
+
+  /** Cleans up after a crash or restart, then resumes queued work. Call once at startup. */
+  async recover() {
+    for (const deployment of await Deployment.find({ active: true })) {
+      const project = await Project.findById(deployment.project);
+      if (!project) {
+        await Deployment.updateOne({ _id: deployment._id }, { active: false, status: 'failed' });
+        continue;
+      }
+      const ctx = this.#context(project, deployment);
+      if (String(project.live?.deployment) === String(deployment._id)) {
+        // It had already been promoted; only the final bookkeeping was lost.
+        await this.#finish(ctx, 'succeeded');
+      } else if (deployment.slot) {
+        await this.#rollBack(ctx, new StageError(deployment.status, 'DeployHub restarted during this deployment'));
+      } else {
+        await this.#fail(ctx, new StageError(deployment.status, 'DeployHub restarted during this deployment'));
+      }
+    }
+    for (const id of await Deployment.distinct('project', { status: 'queued' })) this.#kick(String(id));
+  }
+
+  /** Resolves when no deployment is running. */
+  async idle() {
+    while (this.#running.size) await Promise.all(this.#running.values());
+  }
+
+  /** Stops taking queued work and waits for running deployments. */
+  async stop() {
+    this.#stopping = true;
+    await this.idle();
+  }
+
+  #kick(projectId) {
+    this.#wanted.add(projectId);
+    if (this.#running.has(projectId) || this.#stopping) return;
+    const run = this.#drain(projectId)
+      .catch((err) => console.error(`Deployment worker for project ${projectId} stopped:`, err))
+      .finally(() => {
+        this.#running.delete(projectId);
+        // Work that arrived while the worker was failing must not be stranded.
+        if (this.#wanted.has(projectId)) this.#kick(projectId);
+      });
+    this.#running.set(projectId, run);
+  }
+
+  async #drain(projectId) {
+    while (this.#wanted.delete(projectId)) {
+      let next;
+      while (!this.#stopping && (next = await this.#claim(projectId))) await this.#run(next);
+    }
+  }
+
+  #claim(projectId) {
+    return Deployment.findOneAndUpdate(
+      { project: projectId, status: 'queued' },
+      { active: true, startedAt: new Date() },
+      { sort: { version: 1 }, returnDocument: 'after' },
+    );
+  }
+
+  #context(project, deployment) {
+    const live = project.live?.deployment ? project.live.toObject() : null;
+    const ctx = {
+      project,
+      deployment,
+      slot: deployment.slot,
+      imageUri: deployment.imageUri,
+      previous: live && String(live.deployment) !== String(deployment._id) ? live : null,
+    };
+    ctx.log = (message, level = 'info') => this.#log(ctx, message, level);
+    return ctx;
+  }
+
+  async #run(deployment) {
+    const ctx = this.#context(await Project.findById(deployment.project), deployment);
+    const { driver } = this;
+    try {
+      if (!ctx.imageUri) {
+        await this.#setStatus(ctx, 'building');
+        ({ imageUri: ctx.imageUri } = await this.#step(ctx, () => driver.build(ctx)));
+      }
+
+      // Saved before anything is started, so recovery knows which slot to clean up.
+      ctx.slot = ctx.previous ? otherSlot(ctx.previous.slot) : 'blue';
+      await this.#setStatus(ctx, 'deploying', { slot: ctx.slot, imageUri: ctx.imageUri });
+      await this.#step(ctx, () => driver.deployCandidate(ctx));
+
+      await this.#setStatus(ctx, 'validating');
+      await this.#validate(ctx);
+
+      // Set first: if the switch half-completes, the rollback must assume traffic moved.
+      await this.#setStatus(ctx, 'switching', { trafficSwitched: true });
+      await this.#step(ctx, () => driver.switchTraffic(ctx));
+
+      await this.#setStatus(ctx, 'baking');
+      await this.#bake(ctx);
+
+      await Project.updateOne({ _id: ctx.project._id }, {
+        live: {
+          slot: ctx.slot,
+          deployment: deployment._id,
+          version: deployment.version,
+          imageUri: ctx.imageUri,
+          since: new Date(),
+        },
+      });
+    } catch (err) {
+      const failure = err instanceof StageError ? err : new StageError(deployment.status, err.message);
+      if (deployment.slot) await this.#rollBack(ctx, failure);
+      else await this.#fail(ctx, failure);
+      return;
+    }
+
+    // The release is live. Trouble stopping the old one is a warning, not a failed release.
+    try {
+      await this.#step(ctx, () => driver.retire(ctx));
+    } catch (err) {
+      await ctx.log(`Could not stop the old release: ${err.message}`, 'warn');
+    }
+    await this.#finish(ctx, 'succeeded');
+  }
+
+  /** Requires consecutive passing checks before the candidate may take traffic. */
+  async #validate(ctx) {
+    const { intervalSeconds, healthyThreshold, maxAttempts } = ctx.project.health;
+    let passes = 0;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (attempt > 1) await sleep(intervalSeconds * this.secondMs);
+      const { healthy, detail } = await this.#check(ctx);
+      passes = healthy ? passes + 1 : 0;
+      await ctx.log(`Health check ${attempt}/${maxAttempts}: ${detail}`, healthy ? 'info' : 'warn');
+      if (passes >= healthyThreshold) return;
+    }
+    throw new StageError('validating', `Not healthy after ${maxAttempts} checks`);
+  }
+
+  /** Watches the new release while it serves real traffic. */
+  async #bake(ctx) {
+    const { intervalSeconds, unhealthyThreshold, bakeSeconds } = ctx.project.health;
+    await ctx.log(`Watching the new release for ${bakeSeconds}s before retiring the old one`);
+    // Always enough checks to be able to reach the threshold.
+    const checks = Math.max(unhealthyThreshold, Math.ceil(bakeSeconds / intervalSeconds));
+    let failures = 0;
+    for (let i = 0; i < checks; i++) {
+      await sleep(intervalSeconds * this.secondMs);
+      const { healthy, detail } = await this.#check(ctx);
+      failures = healthy ? 0 : failures + 1;
+      if (!healthy) await ctx.log(`Live check failed (${failures}/${unhealthyThreshold}): ${detail}`, 'warn');
+      if (failures >= unhealthyThreshold) {
+        throw new StageError('baking', `Failed ${failures} health checks in a row after receiving traffic`);
+      }
+    }
+  }
+
+  /** A check that errors counts as unhealthy. */
+  async #check(ctx) {
+    try {
+      return await this.#step(ctx, () => this.driver.checkHealth(ctx));
+    } catch (err) {
+      return { healthy: false, detail: err.message };
+    }
+  }
+
+  async #rollBack(ctx, failure) {
+    const started = Date.now();
+    await ctx.log(failure.message, 'error');
+    await this.#setStatus(ctx, 'rolling_back', { failure: { stage: failure.stage, reason: failure.message } });
+    let status = ctx.previous ? 'rolled_back' : 'failed';
+    try {
+      await this.#step(ctx, () => this.driver.rollback(ctx));
+      if (ctx.previous) await ctx.log(`Version ${ctx.previous.version} is serving traffic`);
+    } catch (err) {
+      status = 'failed';
+      await ctx.log(`Rollback failed, manual action needed: ${err.message}`, 'error');
+      await Deployment.updateOne({ _id: ctx.deployment._id }, {
+        'failure.reason': `${failure.message}. Rollback also failed: ${err.message}`,
+      });
+    }
+    await this.#finish(ctx, status, { rollbackDurationMs: Date.now() - started });
+  }
+
+  async #fail(ctx, failure) {
+    await ctx.log(failure.message, 'error');
+    await this.#finish(ctx, 'failed', { failure: { stage: failure.stage, reason: failure.message } });
+  }
+
+  async #finish(ctx, status, extra = {}) {
+    const finishedAt = new Date();
+    await this.#setStatus(ctx, status, {
+      ...extra,
+      active: false,
+      finishedAt,
+      durationMs: finishedAt - ctx.deployment.startedAt,
+    });
+    this.#seq.delete(String(ctx.deployment._id));
+  }
+
+  async #setStatus(ctx, status, extra = {}) {
+    const { deployment } = ctx;
+    const stage = { status, at: new Date() };
+    await Deployment.updateOne({ _id: deployment._id }, { $set: { status, ...extra }, $push: { stages: stage } });
+    Object.assign(deployment, { status, ...extra });
+    this.emit(`deployment:${deployment._id}`, { type: 'status', data: { status, at: stage.at } });
+  }
+
+  async #log(ctx, message, level) {
+    const id = String(ctx.deployment._id);
+    if (!this.#seq.has(id)) {
+      const last = await DeploymentLog.findOne({ deployment: id }).sort({ seq: -1 }).lean();
+      this.#seq.set(id, last?.seq ?? 0);
+    }
+    const seq = this.#seq.get(id) + 1;
+    this.#seq.set(id, seq);
+    const data = { seq, at: new Date(), level, stage: ctx.deployment.status, message };
+    await DeploymentLog.create({ deployment: id, ...data });
+    this.emit(`deployment:${id}`, { type: 'log', data });
+  }
+
+  /** Runs a driver call with a time limit, so a hung call cannot block the project forever. */
+  async #step(ctx, fn) {
+    const limit = new AbortController();
+    try {
+      return await Promise.race([
+        fn(),
+        sleep(this.stepTimeoutMs, undefined, { signal: limit.signal }).then(() => {
+          throw new Error(`Timed out during ${ctx.deployment.status}`);
+        }),
+      ]);
+    } finally {
+      limit.abort();
+    }
+  }
+}

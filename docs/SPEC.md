@@ -1,0 +1,181 @@
+# DeployHub technical specification
+
+Sections marked **Built** describe code in this repository. Sections marked **Planned** are designs that have not been tested on AWS.
+
+## 1. Scope
+
+DeployHub takes a GitHub push to a running release on AWS ECS Fargate. It must:
+
+1. deploy automatically when the connected branch is pushed;
+2. keep the current version serving until its replacement has proved healthy;
+3. return to the previous version, without a person acting, when the replacement is unhealthy;
+4. show logs, status, history and statistics for each release;
+5. create its AWS resources with Terraform.
+
+Out of scope: Kubernetes, multiple regions, database migrations of deployed applications, and team accounts.
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+  Dev[Developer] -->|push| GH[GitHub]
+  GH -->|signed webhook| API[DeployHub API]
+  GH --> GA[GitHub Actions]
+  GA -->|image| ECR[Amazon ECR]
+  GA -->|signed build result| API
+  UI[React dashboard] <-->|REST and event stream| API
+  API <--> DB[(MongoDB)]
+  API --> ENG[Deployment engine]
+  ENG -->|driver| AWS[ECS services and ALB rule]
+  AWS --> CW[CloudWatch]
+  ENG --> SNS[SNS alerts]
+```
+
+| Component | Responsibility | State |
+|---|---|---|
+| Dashboard | Sign-in, projects, live release view, history, statistics | Built |
+| API | Authentication, ownership checks, webhooks, event stream | Built |
+| Deployment engine | Order of release steps, health decisions, rollback, restart recovery | Built |
+| Simulated driver | Stands in for AWS in development and tests | Built |
+| AWS driver | Same interface, using ECS and Elastic Load Balancing | Planned |
+| Build workflow | Test, build, verify, push to ECR ([details](CI.md)) | Built; the push to ECR is untested until AWS exists |
+| Build callback | Report the workflow's result to the engine | Planned |
+| Terraform | Network, cluster, load balancer, registry, IAM, alarms | Planned |
+
+## 3. Release lifecycle (Built)
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> building
+  queued --> deploying: redeploy of an existing image
+  building --> deploying
+  building --> failed
+  deploying --> validating
+  validating --> switching
+  switching --> baking
+  baking --> succeeded
+  deploying --> rolling_back
+  validating --> rolling_back
+  switching --> rolling_back
+  baking --> rolling_back
+  rolling_back --> rolled_back: previous version is serving
+  rolling_back --> failed: no previous version, or rollback error
+```
+
+| Phase | What happens | On failure |
+|---|---|---|
+| `building` | Test the code, build and push the image | `failed`; nothing was started |
+| `deploying` | Start the version in the idle slot | Stop it; traffic never moved |
+| `validating` | Require `healthyThreshold` passes in a row within `maxAttempts` | Stop it; traffic never moved |
+| `switching` | Send all traffic to the new slot | Restore the old slot |
+| `baking` | Watch the live version for about `bakeSeconds`; the old slot stays running | After `unhealthyThreshold` failures in a row, restore the old slot |
+
+Rules the engine keeps:
+
+- **One release at a time per project.** Others wait in version order. A partial unique index in MongoDB enforces this as well as the code.
+- **A release is promoted only after baking.** Until then `project.live` names the previous version, which is the rollback target.
+- **Restarts are safe.** At startup, an interrupted release is rolled back, or completed if it had already been promoted. The queue then resumes.
+- **A stuck step ends.** Each driver call has a 15-minute limit.
+- **Manual rollback is a redeploy.** It reuses an earlier image and passes through the same health checks.
+
+Limits today: the API must run as **one process**, because the queue worker and the event stream live in its memory. The engine does not watch releases after baking ends; that is stage 6.
+
+## 4. Data model (Built)
+
+| Collection | Main fields | Constraints |
+|---|---|---|
+| `users` | `name`, `email`, `passwordHash` | Unique `email` |
+| `projects` | `owner`, `name`, `repo{fullName, branch}`, `containerPort`, `health{…}`, `webhookSecret`, `lastVersion`, `live{slot, deployment, version, imageUri, since}` | Unique `owner + name` |
+| `deployments` | `project`, `version`, `trigger`, `commit`, `imageUri`, `slot`, `status`, `active`, `driver`, `trafficSwitched`, `failure{stage, reason}`, `stages[]`, `durationMs`, `rollbackDurationMs`, `deliveryId` | Unique `project + version`; one `active` per project; unique `project + deliveryId` |
+| `deploymentlogs` | `deployment`, `seq`, `at`, `level`, `stage`, `message` | Unique `deployment + seq` |
+
+`driver` records where a release ran, so simulated timings can be excluded from the evaluation.
+
+## 5. API (Built)
+
+Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ field, message }] }`. Resources of other users return 404.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/auth/register`, `/login`, `/logout` | Manage the session cookie |
+| `GET /api/auth/me` | Current user |
+| `GET /api/projects` | Projects with latest deployment, and overall statistics |
+| `POST /api/projects` | Create; the response is the only one containing the webhook secret |
+| `GET`, `PUT`, `DELETE /api/projects/:id` | Read, replace settings, delete |
+| `POST /api/projects/:id/webhook-secret` | Replace the webhook secret |
+| `GET /api/projects/:id/deployments?limit&before` | History, newest first |
+| `POST /api/projects/:id/deployments` | Deploy now; `scenario` applies to the simulator only |
+| `GET /api/deployments/:id` | One deployment |
+| `POST /api/deployments/:id/redeploy` | Release an earlier successful version again |
+| `GET /api/deployments/:id/events` | Server-Sent Events: `log`, `status`, `end` |
+| `POST /api/webhooks/github/:projectId` | GitHub push receiver |
+| `GET /api/health` | Health of DeployHub itself |
+
+## 6. GitHub flow
+
+**Webhook (Built).** The API checks `X-Hub-Signature-256` against the raw body, then the event, repository and branch. `X-GitHub-Delivery` makes repeated deliveries harmless. It answers 202 at once and deploys in the background.
+
+**Build (Built).** GitHub Actions tests the code, builds and verifies an image tagged with the commit SHA, and pushes it to ECR once AWS is configured. It gets AWS access through GitHub's OIDC provider, so no AWS keys are stored on GitHub.
+
+**Build callback (Planned, stage 5).** The webhook creates the deployment, which waits in `building`. The workflow calls a new endpoint with the SHA, result and image URI, signed with a project secret. The engine then continues, or fails the release if the build failed or did not report in time.
+
+## 7. AWS design (Planned)
+
+| Resource | Design |
+|---|---|
+| Network | One VPC, two availability zones, public subnets |
+| Load balancer | One shared ALB; each project has a host-name rule |
+| Compute | One ECS cluster; each project has a `blue` and a `green` Fargate service |
+| Traffic | The rule forwards to both target groups with weights 100/0; a switch swaps the weights |
+| Registry | One ECR repository per project, immutable tags, image scanning, a lifecycle rule for old images |
+| Logs | One CloudWatch log group per project with 14-day retention |
+| Alerts | SNS topic for rollbacks and alarms |
+
+**Why two ECS services.** ECS also offers built-in blue-green deployments, and task sets with an external controller. Two ordinary services keep the release and rollback decisions in DeployHub, which is what this project sets out to demonstrate, and map directly to the driver interface. The cost is more code than the built-in option.
+
+**Check early in stage 5:** a target group that no listener rule uses is not health-checked. The design keeps both groups in the rule, with the idle one at weight 0. Confirm that the idle group then reports real health before building further on it.
+
+**Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. Create an AWS Budget alert before the first `terraform apply`, and run `terraform destroy` after each session.
+
+## 8. Security
+
+| Area | Measure | State |
+|---|---|---|
+| Passwords | bcrypt, cost 12 | Built |
+| Sessions | 12-hour JWT in an `HttpOnly`, `SameSite=Strict` cookie; `Secure` in production | Built |
+| Sign-in abuse | 20 sign-in or registration attempts per address in 15 minutes | Built |
+| Webhook secrets | AES-256-GCM at rest, shown once, replaceable | Built |
+| Configuration | Validated at startup; `.env` is ignored by Git | Built |
+| AWS access | Separate IAM roles for builds, DeployHub, task start and applications, limited to project resources | Planned |
+| Production secrets | AWS Secrets Manager | Planned |
+
+Signing out clears the cookie but does not revoke a copied token before it expires. Behind a load balancer, set Express `trust proxy`, or all visitors share one rate limit.
+
+## 9. Roadmap
+
+| Stage | Result | Done when | State |
+|---|---|---|---|
+| 1. Design | This specification | Reviewed | Draft |
+| 2. Platform | Accounts, projects, webhooks, dashboard; also the engine on a simulator | Tests pass; each simulated failure ends correctly | Built |
+| 3. Build pipeline | Sample application, image, workflow | A push produces a verified image; ECR push is ready to switch on | Built |
+| 4. Infrastructure | Terraform modules | `apply` and `destroy` both run cleanly; a push publishes to ECR | Next |
+| 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | |
+| 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | |
+| 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | |
+| 8. Evaluation | Measured results | Every row in section 10 has data | |
+
+## 10. Evaluation plan
+
+Use only deployments whose `driver` is not `simulated`. Repeat each test at least 10 times and report the median and the range.
+
+| Experiment | Method | Measure |
+|---|---|---|
+| Successful release | Push a healthy change | `durationMs` |
+| Unhealthy release | Push a version whose health path returns 503 | Final status, `rollbackDurationMs`, failed user requests |
+| Crash after release | Push a version that exits after going live | Detection time, rollback time, failed user requests |
+| Downtime | Send constant requests throughout each release | Failed requests and longest gap |
+| High load | Raise the request rate in steps | Task count and response times |
+| Rebuild infrastructure | `destroy`, then `apply` | Time and manual steps needed |
+
+Describe releases as zero-downtime only if the downtime test records no failed requests.

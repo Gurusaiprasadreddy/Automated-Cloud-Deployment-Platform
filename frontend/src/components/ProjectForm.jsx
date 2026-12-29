@@ -1,0 +1,63 @@
+import { useState } from 'react';
+import { ErrorNote, Field } from './ui.jsx';
+
+const DEFAULTS = {
+  name: '',
+  repo: { fullName: '', branch: 'main' },
+  containerPort: 3000,
+  health: { path: '/health', intervalSeconds: 2, healthyThreshold: 3, unhealthyThreshold: 3, maxAttempts: 6, bakeSeconds: 10 },
+};
+const HEALTH_NUMBERS = [
+  ['intervalSeconds', 'Seconds between checks', 60],
+  ['maxAttempts', 'Checks before giving up', 60],
+  ['healthyThreshold', 'Passes in a row to go live', 10],
+  ['unhealthyThreshold', 'Failures in a row to roll back', 10],
+  ['bakeSeconds', 'Seconds to watch after going live', 1800],
+];
+
+export function ProjectForm({ project = DEFAULTS, submitLabel, onSubmit, pending, error, children }) {
+  const [form, setForm] = useState(() => ({
+    name: project.name,
+    repo: { ...project.repo },
+    containerPort: project.containerPort,
+    health: { ...project.health },
+  }));
+  const bind = (group, key) => ({
+    value: group ? form[group][key] : form[key],
+    onChange: ({ target }) => setForm((f) => (
+      group ? { ...f, [group]: { ...f[group], [key]: target.value } } : { ...f, [key]: target.value }
+    )),
+  });
+  const submit = (event) => {
+    event.preventDefault();
+    const health = Object.fromEntries(Object.entries(form.health).map(([k, v]) => [k, k === 'path' ? v : Number(v)]));
+    onSubmit({ ...form, containerPort: Number(form.containerPort), health });
+  };
+
+  return (
+    <form onSubmit={submit} className="form">
+      <Field label="Project name" required maxLength={60} {...bind(null, 'name')} />
+      <div className="columns">
+        <Field label="GitHub repository" required placeholder="owner/repository" {...bind('repo', 'fullName')} />
+        <Field label="Branch to deploy" required {...bind('repo', 'branch')} />
+      </div>
+      <div className="columns">
+        <Field label="Container port" type="number" required min={1} max={65535} {...bind(null, 'containerPort')} />
+        <Field label="Health check path" required hint="Must return 200 when the app is ready" {...bind('health', 'path')} />
+      </div>
+      <details>
+        <summary>Health check and rollback rules</summary>
+        <div className="columns">
+          {HEALTH_NUMBERS.map(([key, label, max]) => (
+            <Field key={key} label={label} type="number" required min={1} max={max} {...bind('health', key)} />
+          ))}
+        </div>
+      </details>
+      <ErrorNote error={error} />
+      <div className="actions">
+        <button className="primary" disabled={pending}>{pending ? 'Saving…' : submitLabel}</button>
+        {children}
+      </div>
+    </form>
+  );
+}
