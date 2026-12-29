@@ -47,5 +47,5 @@ GitHub must be able to reach the API. Start a tunnel to port 4000, set `PUBLIC_U
 | `frontend/src/` | React dashboard |
 | `sample-app/` | Example application, Dockerfile and image checks |
 | `.github/workflows/build.yml` | Build pipeline |
-| `infrastructure/terraform/` | AWS stacks: `foundation` to keep, `platform` to destroy after use |
+| `infrastructure/terraform/` | AWS code: `foundation`, `dev` and `prod` environments, and shared modules |
 | `docs/` | [Specification](docs/SPEC.md), [pipeline guide](docs/CI.md) and [infrastructure guide](docs/INFRASTRUCTURE.md) |

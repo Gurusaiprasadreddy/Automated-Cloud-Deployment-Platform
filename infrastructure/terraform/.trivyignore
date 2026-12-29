@@ -1,0 +1,25 @@
+# Accepted findings. Review them before running anything beyond a demonstration.
+
+# Alert topic encryption: CloudWatch alarms cannot publish through the free AWS-managed
+# key, and a customer key costs money. Alerts contain no secrets.
+AWS-0095
+
+# Outbound traffic to any address: tasks may use HTTPS only, to reach ECR and CloudWatch,
+# whose addresses are not fixed. Private endpoints would be billed by the hour.
+AWS-0104
+
+# Customer-managed key for the state bucket: it is encrypted with S3-managed keys, private,
+# and refuses unencrypted connections. A customer key adds a monthly charge.
+AWS-0132
+
+# VPC flow logs: charged by volume and not needed for this project.
+AWS-0178
+
+# Load balancer is public: visitors must reach the application. allowed_cidrs limits who.
+AWS-0053
+
+# HTTP listener: HTTPS needs a domain name for its certificate.
+AWS-0054
+
+# Visitors from any address: the default of allowed_cidrs. Set it to your own address while testing.
+AWS-0107

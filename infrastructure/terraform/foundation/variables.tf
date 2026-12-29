@@ -41,3 +41,9 @@ variable "github_subject" {
     error_message = "Name one repository and one branch, without wildcards."
   }
 }
+
+variable "enable_github_oidc" {
+  description = "Create the GitHub Actions role. Turn off in accounts that forbid creating roles, such as AWS Academy."
+  type        = bool
+  default     = true
+}

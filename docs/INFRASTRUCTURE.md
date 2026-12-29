@@ -1,87 +1,151 @@
 # AWS infrastructure
 
-Terraform code in `infrastructure/terraform`, for region `ap-south-1` (Mumbai). It has been validated and tested offline. **It has not yet been applied to an AWS account.**
+Terraform code in `infrastructure/terraform`, for region `ap-south-1` (Mumbai). It is validated, tested offline and scanned for security problems. **It has not been applied: no AWS resources exist yet.**
 
-| Stack | Contents | Cost | When to destroy |
-|---|---|---|---|
-| `foundation` | Budget alert, ECR repository, GitHub sign-in, CI role | Image storage only | Keep it |
-| `platform` | Network, load balancer, ECS cluster, blue and green services | By the hour | After every session |
+## Structure
 
-Keeping them apart means destroying `platform` does not delete your images or break the GitHub setup.
+```text
+infrastructure/terraform/
+├── foundation/           budget alert, state bucket, image registry, GitHub role
+├── environments/
+│   ├── dev/              10.20.0.0/16, logs kept 14 days
+│   └── prod/             10.30.0.0/16, logs kept 90 days, load balancer protected from deletion
+├── modules/
+│   ├── platform/         one complete environment, built from the modules below
+│   ├── network/          VPC, public and private subnets, routes, optional NAT gateway
+│   ├── load-balancer/    Application Load Balancer, listener, security group
+│   ├── app/              target groups, traffic rule, task definition, services, role, logs
+│   ├── monitoring/       SNS topic and CloudWatch alarms
+│   ├── registry/         ECR repository and its lifecycle policy
+│   └── github-oidc/      sign-in and role for GitHub Actions
+└── .trivyignore          accepted security findings, each with a reason
+```
 
-## What `platform` costs
+`foundation` is created once and kept. Each environment has its own folder, variables and state file, so a change to `dev` cannot touch `prod`. Every resource that supports tags carries `Project`, `ManagedBy` and either `Stack` or `Environment`.
 
-List prices for Mumbai in December 2026, before tax, with one running task:
+```mermaid
+flowchart LR
+  V[Visitors] --> ALB[Load balancer]
+  subgraph VPC
+    ALB -->|100%| B[Blue service]
+    ALB -->|0%| G[Green service]
+  end
+  GA[GitHub Actions] -->|OIDC| ECR[ECR]
+  ECR --> B & G
+  B & G --> L[CloudWatch Logs]
+  ALB --> A[Alarms] --> SNS[SNS email]
+```
 
-| Item | US dollars per hour |
-|---|---|
-| Application Load Balancer | 0.0239 |
-| Fargate task, 0.25 vCPU and 0.5 GB | 0.0130 |
-| Three public IPv4 addresses at 0.005 each | 0.0150 |
-| **Total** | **about 0.05** |
+## What costs money
 
-That is about 1.25 dollars a day, or 38 a month if left running. Traffic, logs and a second task during releases add a little. Check current prices before relying on this.
+Everything billed by the hour is **off by default**, behind a switch in `terraform.tfvars`:
+
+| Switch | Creates | List price in Mumbai, December 2026, before tax |
+|---|---|---|
+| `enable_load_balancer` | Load balancer, its traffic rule and four alarms | 0.0239 dollars an hour, plus two public addresses at 0.005 each |
+| `enable_services` | Blue and green services | 0.0130 dollars an hour for each running task, plus 0.005 for its public address |
+| `enable_nat_gateway` | NAT gateway; tasks move to the private subnets | Hourly and per GB. Check the current price first |
+
+With the first two on and one task running, the total is about 0.05 dollars an hour, or 38 a month if left on. With all three off, an environment has no hourly charges. Stored images, state files and logs cost a small amount.
+
+- The services need the load balancer. Terraform refuses `enable_services` on its own.
+- The load balancer needs two availability zones. Subnets in the second zone are free.
+- Without a NAT gateway, tasks run in the public subnets with a public address. Their security group admits only the load balancer.
+- **Budget alerts warn; they do not stop spending.** AWS billing data can be hours old.
 
 ## Before you start
 
 1. Install Terraform 1.11 or later: `winget install Hashicorp.Terraform`, then open a new terminal.
 2. Sign the AWS CLI in with an IAM Identity Center or IAM user, not the root user. Check it with `aws sts get-caller-identity`.
 
-## 1. Create the foundation
+**Never put AWS keys in these files, in GitHub or in a chat.**
+
+## 1. Foundation
+
+This creates the budget alert before anything that is billed by the hour.
 
 ```powershell
 cd infrastructure/terraform/foundation
-copy terraform.tfvars.example terraform.tfvars   # then enter your email address
+copy terraform.tfvars.example terraform.tfvars   # enter your email address
 terraform init
-terraform plan
-terraform apply
+terraform plan -out=tfplan
+terraform apply tfplan
 ```
 
-If your account already has the GitHub identity provider, `apply` reports that it exists. Import it, then apply again:
+Afterwards:
+
+1. Add the three `github_variables` on GitHub under Settings > Secrets and variables > Actions > **Variables**.
+2. Run the **Build** workflow, which publishes the first image. See [CI.md](CI.md).
+
+If the account already has the GitHub identity provider, `apply` reports that it exists. Import it and apply again:
 
 ```powershell
-terraform import aws_iam_openid_connect_provider.github arn:aws:iam::ACCOUNT:oidc-provider/token.actions.githubusercontent.com
+terraform import 'module.github[0].aws_iam_openid_connect_provider.github' arn:aws:iam::ACCOUNT:oidc-provider/token.actions.githubusercontent.com
 ```
 
-`apply` prints `github_variables`. Add the three values on GitHub under Settings > Secrets and variables > Actions > **Variables**. Then run the **Build** workflow, which publishes the first image. See [CI.md](CI.md).
-
-## 2. Create the platform
+## 2. An environment
 
 ```powershell
-cd ../platform
-copy terraform.tfvars.example terraform.tfvars   # enter the published commit SHA and your IP address
-terraform init
-terraform plan
-terraform apply
+cd ../environments/dev
+copy backend.hcl.example backend.hcl             # enter the state_bucket output from step 1
+copy terraform.tfvars.example terraform.tfvars
+terraform init -backend-config="backend.hcl"
+terraform plan -out=tfplan
+terraform apply tfplan
 ```
 
-Open the printed `url` with `/api/version` at the end. It can take a few minutes to answer. The commit shown should match the image.
+This creates the free parts. To run the application, set `enable_load_balancer` and `enable_services` to `true` and `initial_image_tag` to a published commit SHA, then plan and apply again. Open the printed `url` with `/api/version` at the end; it can take a few minutes to answer.
 
 `initial_image_tag` only counts when the services are first created. Afterwards DeployHub controls the image, the number of tasks and the traffic split, and Terraform leaves them alone.
 
-## 3. Destroy the platform after each session
+## 3. Stop the charges
 
-```powershell
-terraform destroy
+Set the three switches to `false`, then plan and apply. To remove the whole environment, run `terraform destroy`. For `prod`, first turn off `deletion_protection` in `main.tf` and apply.
+
+Check the AWS console under EC2 > Load Balancers and under ECS to confirm that nothing remains.
+
+## State files
+
+- `dev` and `prod` keep their state in the S3 bucket, with locking and version history.
+- `foundation` creates that bucket, so its own state is the local file `foundation/terraform.tfstate`. Git ignores it. Keep a private copy: without it, Terraform can no longer manage those resources.
+
+## AWS Academy Learner Lab
+
+A Learner Lab account cannot run the design unchanged. This was checked on one lab account in December 2026, using read-only requests:
+
+| Needed | Learner Lab |
+|---|---|
+| Region `ap-south-1` | Denied. `us-east-1` and `us-west-2` work |
+| Create IAM roles, and GitHub sign-in through OIDC | Denied, so GitHub Actions cannot publish images |
+| ECS, ECR, load balancer | Allowed in `us-east-1` |
+
+These settings adapt the code. The `foundation` settings were checked with `terraform plan` on the lab account; the `dev` settings have only been tested offline. Nothing was applied:
+
+```hcl
+# foundation/terraform.tfvars
+region             = "us-east-1"
+enable_github_oidc = false
 ```
 
-Afterwards, look in the AWS console under EC2 > Load Balancers and under ECS to confirm that nothing remains.
+```hcl
+# environments/dev/terraform.tfvars
+region                      = "us-east-1"
+existing_execution_role_arn = "arn:aws:iam::ACCOUNT:role/LabRole"
+```
 
-## Good to know
+Also set `region` in `backend.hcl`. Images must then be pushed from your computer with `docker push`.
 
-- **State files.** Terraform records what it created in `terraform.tfstate` in each stack's folder. Git ignores these files. Do not delete them while resources exist, or Terraform can no longer find and destroy them. Working from several computers would need a shared S3 backend.
-- **HTTP only.** HTTPS needs a domain name. Do not send real passwords or personal data to the sample app.
-- **Image limit.** The registry keeps the newest 20 images. Older versions can no longer be redeployed.
-- **Budget alerts warn; they do not stop spending.** AWS billing data can be hours old, so destroying the platform is what limits cost.
+## Checks
 
-## Check the code without AWS
-
-In either stack's folder:
+Run these in `foundation` or an environment folder. They need no AWS account:
 
 ```powershell
+terraform fmt -check -recursive
 terraform init -backend=false
 terraform validate
 terraform test
 ```
 
-The tests use a mocked provider. They check, for example, that only `main` can publish images, that tasks accept traffic only from the load balancer, and that the first release goes to blue. They cannot show that AWS accepts the configuration; only `apply` can.
+GitHub Actions runs them for every push to `main` and every pull request, together with a Trivy security scan that has every switch turned on. The tests use a mocked provider, so they cannot show that AWS accepts the configuration. Only `apply` can.
+
+The scan passes with seven rules ignored. The reasons are in `.trivyignore`; the main ones are HTTP without HTTPS, which needs a domain name, and no VPC flow logs. Do not send real passwords or personal data to the sample app.

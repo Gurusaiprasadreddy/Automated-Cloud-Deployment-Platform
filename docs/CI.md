@@ -6,7 +6,8 @@
 |---|---|---|---|
 | 1 | Test DeployHub | Backend tests with MongoDB, dashboard build | No |
 | 1 | Build and verify image | Sample app tests, Docker build, checks on the running container | No |
-| 1 | Check Terraform | Format, validation and offline tests of both stacks | No |
+| 1 | Check Terraform | Format, validation and offline tests of the foundation, dev and prod | No |
+| 1 | Scan Terraform | Security scan with every resource switched on | No |
 | 2 | Publish to Amazon ECR | Pushes the verified image, tagged with the full commit SHA | Yes |
 
 Stage 2 is skipped until three GitHub variables exist. It never runs for pull requests or other branches. It publishes the exact image that stage 1 verified, without rebuilding it.

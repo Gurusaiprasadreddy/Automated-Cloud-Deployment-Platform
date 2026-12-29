@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars, which Git ignores.
+
+# Each of these is billed by the hour. The services need the load balancer.
+enable_load_balancer = false
+enable_services      = false
+enable_nat_gateway   = false
+
+# alert_email       = "you@example.com"
+# allowed_cidrs     = ["203.0.113.10/32"] # your public IP address
+# initial_image_tag = "full commit SHA that CI published"

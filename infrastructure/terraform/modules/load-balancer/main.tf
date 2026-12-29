@@ -1,7 +1,7 @@
 resource "aws_security_group" "alb" {
-  name        = "deployhub-alb"
+  name        = "${var.name}-alb"
   description = "Load balancer"
-  vpc_id      = aws_vpc.main.id
+  vpc_id      = var.vpc_id
 }
 
 resource "aws_vpc_security_group_ingress_rule" "alb_http" {
@@ -18,18 +18,17 @@ resource "aws_vpc_security_group_ingress_rule" "alb_http" {
 resource "aws_vpc_security_group_egress_rule" "alb_to_vpc" {
   security_group_id = aws_security_group.alb.id
   description       = "Tasks inside the VPC"
-  cidr_ipv4         = aws_vpc.main.cidr_block
+  cidr_ipv4         = var.vpc_cidr
   ip_protocol       = "-1"
 }
 
 resource "aws_lb" "main" {
-  name                       = "deployhub"
+  name                       = var.name
   load_balancer_type         = "application"
   security_groups            = [aws_security_group.alb.id]
-  subnets                    = aws_subnet.public[*].id
+  subnets                    = var.subnet_ids
   drop_invalid_header_fields = true
-
-  depends_on = [aws_internet_gateway.main]
+  enable_deletion_protection = var.deletion_protection
 }
 
 # HTTP only: HTTPS needs a domain name for its certificate.

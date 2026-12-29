@@ -124,19 +124,19 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 
 | Resource | Design |
 |---|---|
-| Network | One VPC, two availability zones, public subnets |
+| Network | One VPC per environment, two availability zones, public and private subnets |
 | Load balancer | One shared ALB, HTTP only; each project has its own rule, by host name once a domain exists |
 | Compute | One ECS cluster; each project has a `blue` and a `green` Fargate service |
 | Traffic | The rule forwards to both target groups with weights 100/0; a switch swaps the weights |
 | Registry | One ECR repository per project, immutable tags, image scanning, a lifecycle rule for old images |
-| Logs | One CloudWatch log group per project with 14-day retention |
-| Alerts | SNS topic for rollbacks and alarms (planned, stage 7) |
+| Logs | One CloudWatch log group per project with 14-day retention in dev and 90-day in prod |
+| Alerts | SNS topic with alarms for server errors and unhealthy tasks; DeployHub's own rollback messages follow in stage 7 |
 
 **Why two ECS services.** ECS also offers built-in blue-green deployments, and task sets with an external controller. Two ordinary services keep the release and rollback decisions in DeployHub, which is what this project sets out to demonstrate, and map directly to the driver interface. The cost is more code than the built-in option.
 
 **Check early in stage 5:** a target group that no listener rule uses is not health-checked. The design keeps both groups in the rule, with the idle one at weight 0. Confirm that the idle group then reports real health before building further on it.
 
-**Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. Two Terraform stacks separate what is kept (registry, CI role, budget alert) from what is billed by the hour. Destroy the second after each session.
+**Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. The load balancer, the services and the NAT gateway are switched off by default. A `foundation` stack keeps the registry, CI role, state bucket and budget alert; `dev` and `prod` are separate environments. See [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
 
 **Scaling.** Automatic scaling is not configured yet. It must be added with the AWS driver, because a minimum task count would otherwise start tasks in the idle slot.
 

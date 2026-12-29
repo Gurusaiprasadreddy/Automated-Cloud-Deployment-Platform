@@ -25,18 +25,20 @@ variable "vpc_id" {
 }
 
 variable "subnet_ids" {
-  description = "Public subnets for the tasks."
+  description = "Subnets for the tasks."
   type        = list(string)
 }
 
 variable "alb_security_group_id" {
-  description = "Only this security group may reach the tasks."
+  description = "Only this security group may reach the tasks. Null closes the tasks to all inbound traffic."
   type        = string
+  default     = null
 }
 
 variable "listener_arn" {
-  description = "Load balancer listener that receives the app's rule."
+  description = "Load balancer listener that receives the app's rule. Needed when enable_load_balancer is true."
   type        = string
+  default     = null
 }
 
 variable "listener_priority" {
@@ -88,4 +90,38 @@ variable "memory" {
   description = "Memory per task in MiB."
   type        = number
   default     = 512
+}
+
+variable "enable_load_balancer" {
+  description = "Route traffic from the load balancer to the slots."
+  type        = bool
+  default     = false
+}
+
+variable "enable_services" {
+  description = "Create the blue and green ECS services."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.enable_services || var.enable_load_balancer
+    error_message = "The services need the load balancer. Set enable_load_balancer to true as well."
+  }
+}
+
+variable "assign_public_ip" {
+  description = "Give tasks a public address. Needed to pull images from public subnets."
+  type        = bool
+}
+
+variable "log_retention_days" {
+  description = "Days to keep logs."
+  type        = number
+  default     = 14
+}
+
+variable "existing_execution_role_arn" {
+  description = "Role for ECS to start tasks with, for accounts that forbid creating roles. Null creates a least-privilege role."
+  type        = string
+  default     = null
 }

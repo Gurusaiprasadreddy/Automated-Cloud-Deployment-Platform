@@ -5,7 +5,7 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 resource "aws_iam_role" "ci" {
-  name                 = "deployhub-ci"
+  name                 = var.role_name
   description          = "Publishes images from GitHub Actions"
   max_session_duration = 3600
 
@@ -18,7 +18,7 @@ resource "aws_iam_role" "ci" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = var.github_subject
+          "token.actions.githubusercontent.com:sub" = var.subject
         }
       }
     }]
@@ -47,7 +47,7 @@ resource "aws_iam_role_policy" "ci_push" {
           "ecr:PutImage",
           "ecr:UploadLayerPart",
         ]
-        Resource = aws_ecr_repository.app.arn
+        Resource = var.repository_arns
       },
     ]
   })

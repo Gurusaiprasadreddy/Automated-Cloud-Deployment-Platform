@@ -8,3 +8,6 @@ dist/
 *.tfstate*
 *.tfvars
 .DS_Store
+backend.hcl
+tfplan
+*.tfplan

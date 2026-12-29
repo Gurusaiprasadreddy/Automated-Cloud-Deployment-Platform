@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stack: [foundation, platform]
+        stack: [foundation, environments/dev, environments/prod]
     defaults:
       run:
         working-directory: infrastructure/terraform/${{ matrix.stack }}
@@ -94,11 +94,39 @@ jobs:
         with:
           terraform_version: 1.17.3
           terraform_wrapper: false
-      - run: terraform fmt -check -recursive ..
+      - run: terraform fmt -check -recursive "$GITHUB_WORKSPACE/infrastructure/terraform"
       # Downloads are checked against the signed checksums in the lock file.
       - run: terraform init -backend=false -input=false
       - run: terraform validate
       - run: terraform test
+
+  infrastructure-security:
+    name: Scan Terraform for security problems
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infrastructure/terraform
+    env:
+      TRIVY_VERSION: 0.77.0
+      TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Trivy
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "$TRIVY_SHA256  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+      # Accepted findings and their reasons are in .trivyignore.
+      - name: Scan with every resource switched on
+        run: |
+          printf 'enable_load_balancer = true\nenable_services = true\nenable_nat_gateway = true\n' > "$RUNNER_TEMP/all.tfvars"
+          for stack in foundation environments/dev environments/prod; do
+            "$RUNNER_TEMP/trivy" config --severity MEDIUM,HIGH,CRITICAL --ignorefile .trivyignore --exit-code 1 \
+              --tf-vars "$RUNNER_TEMP/all.tfvars" "$stack"
+          done
 
   # Stage 2: skipped until the three repository variables exist. See docs/CI.md.
   publish:
