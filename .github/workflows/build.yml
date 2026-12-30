@@ -63,7 +63,15 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
-      - run: npm run test:docker
+      - name: Test releases
+        shell: bash # stops on a failure anywhere in the pipe
+        run: npm run test:docker 2>&1 | tee "$RUNNER_TEMP/tests.txt"
+      - name: Show failures on the run page
+        if: failure()
+        run: |
+          text=$(sed -n '/failing tests:/,$p' "$RUNNER_TEMP/tests.txt" 2>/dev/null | head -c 3500)
+          text=${text//'%'/'%25'}
+          echo "::error title=Docker release tests::${text//$'\n'/'%0A'}"
 
   image:
     name: Build and verify image
