@@ -28,5 +28,6 @@ export const isFinished = (status) => ['succeeded', 'rolled_back', 'failed'].inc
 export function triggerText(d) {
   if (d.trigger === 'push') return d.commit?.message || 'Push';
   if (d.trigger === 'redeploy') return `Redeploy of version ${d.sourceVersion}`;
+  if (d.trigger === 'recovery') return `Automatic recovery with ${d.sourceVersion ? `version ${d.sourceVersion}` : 'the earlier release'}`;
   return 'Manual deployment';
 }

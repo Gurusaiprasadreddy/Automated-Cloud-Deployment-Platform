@@ -131,3 +131,30 @@ td small { display: block; }
   .copy-field > span { grid-column: 1 / -1; }
   .page { padding-inline: 16px; }
 }
+
+.panel-head { display: flex; justify-content: space-between; align-items: start; }
+.watch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 12px; }
+.check { display: flex; align-items: start; gap: 10px; font-weight: 550; }
+.check input { width: auto; margin-top: 5px; }
+.check small { display: block; font-weight: 400; color: var(--muted); }
+.log.short { height: 260px; }
+.alerts { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.alerts li { display: flex; align-items: start; gap: 12px; }
+.alerts p { margin: 0; overflow-wrap: anywhere; }
+
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 24px; }
+.chart { margin: 0; min-width: 0; }
+.chart figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.chart figcaption b { font-size: 1.15rem; white-space: nowrap; }
+.chart small { font-size: 0.85rem; font-weight: 400; color: var(--muted); }
+.chart-empty { margin: 0; padding: 40px 0; text-align: center; }
+.plot { position: relative; height: 120px; margin-left: 40px; touch-action: pan-y; }
+.plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.plot line, .plot polyline { fill: none; vector-effect: non-scaling-stroke; }
+.plot polyline { stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plot .grid { stroke: var(--line); }
+.plot .cross { stroke: var(--muted); }
+.axis { float: left; width: 40px; height: 120px; padding-right: 8px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 0.8rem; line-height: 1; color: var(--muted); }
+.point { position: absolute; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: var(--accent); border: 2px solid var(--panel); }
+.tip { position: absolute; top: -8px; margin: 0 10px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 0.87rem; white-space: nowrap; pointer-events: none; z-index: 1; }
+.chart-foot { margin-left: 40px; display: flex; justify-content: space-between; margin-top: 6px; font-size: 0.8rem; color: var(--muted); }

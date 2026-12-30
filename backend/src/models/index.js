@@ -26,6 +26,7 @@ const projectSchema = new Schema({
     maxAttempts: { type: Number, required: true },
     bakeSeconds: { type: Number, required: true },        // watch period after the traffic switch
   },
+  autoRecover: { type: Boolean, default: true }, // replace a live release that stops working
   webhookSecret: { type: String, required: true, select: false }, // encrypted
   lastVersion: { type: Number, default: 0 },
   // Where the AWS driver releases to, taken from Terraform's sample_app output.
@@ -36,6 +37,8 @@ const projectSchema = new Schema({
     listenerRuleArn: String,
     taskFamily: String,
     repositoryUrl: String,
+    logGroup: String,
+    alertsTopicArn: String,
   },
   // The release currently receiving traffic. Only the engine writes this.
   live: {
@@ -62,10 +65,10 @@ export const SCENARIOS = ['healthy', 'build_failure', 'unhealthy', 'crash_after_
 const deploymentSchema = new Schema({
   project: { ...ref('Project'), required: true },
   version: { type: Number, required: true },
-  trigger: { type: String, enum: ['push', 'manual', 'redeploy'], required: true },
+  trigger: { type: String, enum: ['push', 'manual', 'redeploy', 'recovery'], required: true },
   triggeredBy: String,
   commit: { sha: String, message: String, author: String },
-  sourceVersion: Number, // redeploy only: the version whose image is reused
+  sourceVersion: Number, // redeploy and recovery: the version whose image is reused
   driver: { type: String, required: true }, // keeps simulated results separable from AWS results
   scenario: { type: String, enum: SCENARIOS }, // drivers with supportsScenarios only
   deliveryId: String, // GitHub delivery, for idempotency
@@ -110,3 +113,28 @@ const logSchema = new Schema({
 });
 logSchema.index({ deployment: 1, seq: 1 }, { unique: true });
 export const DeploymentLog = mongoose.model('DeploymentLog', logSchema);
+
+const alertSchema = new Schema({
+  project: { ...ref('Project'), required: true },
+  deployment: ref('Deployment'),
+  at: { type: Date, required: true },
+  level: { type: String, enum: ['good', 'warning', 'critical'], required: true },
+  title: { type: String, required: true },
+  detail: String,
+  delivery: { type: String, enum: ['sent', 'failed'] }, // only when the driver can send messages
+});
+alertSchema.index({ project: 1, at: -1 });
+alertSchema.index({ at: 1 }, { expireAfterSeconds: 90 * 24 * 3600 });
+export const Alert = mongoose.model('Alert', alertSchema);
+
+// Measurements of live releases, for drivers without a monitoring service of their own.
+const sampleSchema = new Schema({
+  project: { ...ref('Project'), required: true },
+  at: { type: Date, required: true },
+  latencyMs: Number,
+  cpuPercent: Number,
+  memoryMb: Number,
+});
+sampleSchema.index({ project: 1, at: 1 });
+sampleSchema.index({ at: 1 }, { expireAfterSeconds: 24 * 3600 });
+export const Sample = mongoose.model('Sample', sampleSchema);

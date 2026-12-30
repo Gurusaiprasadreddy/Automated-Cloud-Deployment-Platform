@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ErrorNote, StatTiles, StatusBadge } from '../components/ui.jsx';
+import { WatchBadge } from '../components/Monitoring.jsx';
 import { dateTime } from '../services/format.js';
 import { useResource, useTitle } from '../services/hooks.js';
 
@@ -30,7 +31,7 @@ export function Projects() {
                 <tr key={p._id}>
                   <td><Link to={`/projects/${p._id}`}><b>{p.name}</b></Link><small className="muted">{p.repo.fullName}</small></td>
                   <td>{p.repo.branch}</td>
-                  <td>{p.live ? <span className="slot-name"><i className={`dot ${p.live.slot}`} />{p.live.version ? `v${p.live.version}` : 'Earlier release'} on {p.live.slot}</span> : 'None'}</td>
+                  <td>{p.live ? <span className="slot-name"><i className={`dot ${p.live.slot}`} />{p.live.version ? `v${p.live.version}` : 'Earlier release'} on {p.live.slot}</span> : 'None'}{p.live && p.watch?.status !== 'healthy' && <WatchBadge watch={p.watch} />}</td>
                   <td>{p.latest ? <StatusBadge status={p.latest.status} /> : 'None'}</td>
                   <td>{dateTime(p.latest?.createdAt)}</td>
                 </tr>

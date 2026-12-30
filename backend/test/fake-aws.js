@@ -27,11 +27,15 @@ export class FakeAws {
   revisions = [this.#definition('none')];
   outage = []; // moments when the slot with traffic had no healthy task, once something is live
   watch = false;
+  messages = []; // sent through SNS
+  metrics = {}; // query id -> [[time, value]]
+  metricQueries = [];
+  failing = 0; // tasks of an otherwise healthy slot that fail their checks
 
   createClients = (region) => {
     this.region = region;
     const client = { send: async (command) => this.#handle(command.constructor.name.replace('Command', ''), command.input) };
-    return { ecs: client, elb: client, ecr: client };
+    return { ecs: client, elb: client, ecr: client, cloudwatch: client, logs: client, sns: client };
   };
 
   publish(tag, behaviour = 'healthy') { this.images.set(tag, behaviour); }
@@ -107,7 +111,7 @@ export class FakeAws {
         const slot = this.#slotOf(target.target_group_arns, input.TargetGroupArn);
         const TargetHealth = this.healthy(slot) ? { State: 'healthy' } : { State: 'unhealthy', Description: 'Health checks failed with these codes: [503]' };
         return { TargetHealthDescriptions: [
-          ...Array.from({ length: this.services[slot].desired }, () => ({ TargetHealth })),
+          ...Array.from({ length: this.services[slot].desired }, (_, i) => ({ TargetHealth: i < this.failing ? { State: 'unhealthy' } : TargetHealth })),
           { TargetHealth: { State: 'draining' } }, // leftovers must be ignored
         ] };
       }
@@ -119,6 +123,22 @@ export class FakeAws {
         this.weights = {};
         for (const g of input.Actions[0].ForwardConfig.TargetGroups) this.weights[this.#slotOf(target.target_group_arns, g.TargetGroupArn)] = g.Weight;
         return {};
+      case 'Publish':
+        if (!/^[\x20-\x7e]{1,99}$/.test(input.Subject)) throw error('InvalidParameterException', 'Invalid parameter: Subject');
+        this.messages.push(input);
+        return {};
+      case 'GetMetricData': {
+        this.metricQueries = input.MetricDataQueries;
+        const results = input.MetricDataQueries.map(({ Id }) => ({
+          Id, Timestamps: (this.metrics[Id] ?? []).map((p) => p[0]), Values: (this.metrics[Id] ?? []).map((p) => p[1]),
+        }));
+        // Two pages, as the real API may return.
+        return input.NextToken ? { MetricDataResults: results.slice(1) } : { MetricDataResults: results.slice(0, 1), NextToken: 'more' };
+      }
+      case 'DescribeLogStreams':
+        return { logStreams: [{ logStreamName: 'task/app/b' }, { logStreamName: 'task/app/a' }] };
+      case 'GetLogEvents':
+        return { events: input.logStreamName.endsWith('a') ? [{ timestamp: 1, message: 'one' }, { timestamp: 3, message: 'three' }] : [{ timestamp: 2, message: 'two' }] };
       default:
         throw new Error(`Unexpected AWS call: ${name}`);
     }

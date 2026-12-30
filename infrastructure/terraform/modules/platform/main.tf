@@ -74,4 +74,6 @@ module "deployer" {
   task_family        = module.sample_app.deployment.task_family
   execution_role_arn = module.sample_app.execution_role_arn
   repository_arn     = data.aws_ecr_repository.sample.arn
+  alerts_topic_arn   = module.monitoring.topic_arn
+  log_group_arn      = module.sample_app.log_group_arn
 }

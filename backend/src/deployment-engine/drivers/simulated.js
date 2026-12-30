@@ -14,6 +14,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
  *   destroy(project)      optional: remove everything the driver created for a project
  *   findLive(project)     optional: -> { slot, imageUri } of a release DeployHub did not start, or null
  *
+ *   breakLive(project)    optional: make the live release fail, for demonstrations
+ *   usage(ctx)            optional: -> { cpuPercent, memoryMb } of ctx.slot
+ *   metrics(project, { from, to })  optional: -> [{ id, label, unit, points: [[ms, value]] }]. Replaces usage
+ *   logs(project)         optional: -> [{ at, message }], the live release's newest output, oldest first
+ *   notify(project, { subject, message })  optional: -> true when a message was sent to people
+ *   recoveryGraceMs       optional: how long the platform gets to repair a live release itself
+ *
+ * checkHealth is also called for live releases, with ctx.watching set. It must throw only when the check
+ * itself is impossible: that counts as a failure during a release, but as "unknown" for a live one.
  * rollback and retire must be idempotent: the engine repeats them after a restart.
  * ctx = { project, deployment, slot, imageUri, previous, log, signal }
  * signal is aborted when a step runs out of time; a driver must then stop making changes.
@@ -21,6 +30,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 export class SimulatedDriver {
   name = 'simulated';
   supportsScenarios = true; // accepts deployments that fail on purpose
+
+  #broken = new Set(); // deployments broken on purpose
 
   constructor({ stepMs = 700 } = {}) {
     this.stepMs = stepMs;
@@ -52,7 +63,7 @@ export class SimulatedDriver {
 
   async checkHealth(ctx) {
     const { scenario, trafficSwitched } = ctx.deployment;
-    const broken = scenario === 'unhealthy' || (scenario === 'crash_after_switch' && trafficSwitched);
+    const broken = this.#broken.has(String(ctx.deployment._id)) || scenario === 'unhealthy' || (scenario === 'crash_after_switch' && trafficSwitched);
     const target = `GET ${ctx.project.health.path}`;
     return broken
       ? { healthy: false, detail: `${target} returned 503` }
@@ -68,6 +79,10 @@ export class SimulatedDriver {
       ctx.previous ? `Load balancer sends 100% of traffic to ${ctx.previous.slot}` : 'No previous release, so no slot receives traffic',
       `Stopped tasks in the ${ctx.slot} service`,
     ]);
+  }
+
+  async breakLive(project) {
+    this.#broken.add(String(project.live.deployment));
   }
 
   async retire(ctx) {

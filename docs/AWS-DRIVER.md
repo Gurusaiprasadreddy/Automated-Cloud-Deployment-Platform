@@ -59,6 +59,7 @@ Then push to `main`, or press **Deploy newest image**.
 
 - **Repeat step 3** whenever Terraform has recreated the load balancer or services, because their identifiers change.
 - **Registration closes** in this mode once one account exists, since every account could release to AWS.
+- **After the release**, DeployHub keeps watching, shows CloudWatch charts and logs, and sends alerts by email. See [MONITORING.md](MONITORING.md).
 - **Watch period.** The load balancer checks every 10 seconds and needs two failures to call a task unhealthy. A watch shorter than about 30 seconds can miss a crash. New projects use 120.
 - **Simulated history is kept** and labelled. Simulated versions cannot be deployed to AWS.
 - **Stopping DeployHub** during a release is safe: the release is rolled back at the next start. Until then, both versions may be running and billed.

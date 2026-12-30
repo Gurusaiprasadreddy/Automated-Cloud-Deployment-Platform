@@ -181,6 +181,24 @@ test('the app folder must stay inside the repository', async () => {
   }
 });
 
+test('monitoring, breaking a live release on purpose, and logs', async () => {
+  const { project } = await newProject();
+  const p = `/api/projects/${project._id}`;
+  assert.equal(project.autoRecover, true);
+  assert.equal((await alice('POST', `${p}/break`)).status, 409, 'nothing is live');
+  assert.equal((await alice('GET', `${p}/monitoring`)).body.live, false);
+
+  for (const scenario of ['healthy', 'unhealthy']) await alice('POST', `${p}/deployments`, { scenario });
+  await engine.idle();
+  const { body } = await alice('GET', `${p}/monitoring`);
+  assert.equal(body.live, true);
+  assert.equal(body.hasLogs, false);
+  assert.equal((await alice('GET', `${p}/logs`)).status, 409);
+  assert.equal((await alice('POST', `${p}/break`)).status, 202);
+  for (const path of ['monitoring', 'logs']) assert.equal((await bob('GET', `${p}/${path}`)).status, 404);
+  assert.equal((await bob('POST', `${p}/break`)).status, 404);
+});
+
 test('auth endpoints are rate limited', async () => {
   const limited = createApp({ config, engine, authLimit: 2 }).listen(0);
   await new Promise((resolve) => limited.once('listening', resolve));

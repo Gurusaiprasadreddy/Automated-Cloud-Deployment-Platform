@@ -27,3 +27,13 @@ variable "repository_arn" {
   description = "ECR repository the role may read."
   type        = string
 }
+
+variable "alerts_topic_arn" {
+  description = "SNS topic the role may send messages to."
+  type        = string
+}
+
+variable "log_group_arn" {
+  description = "Log group the role may read."
+  type        = string
+}

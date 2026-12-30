@@ -91,7 +91,7 @@ run "everything_switched_on" {
   }
 
   assert {
-    condition     = output.deployer_role_arn != null && length(output.billed_by_the_hour) == 3 && length(output.sample_app.services) == 2 && output.url != null
+    condition     = output.sample_app.alerts_topic_arn != null && output.sample_app.log_group != null && output.deployer_role_arn != null && length(output.billed_by_the_hour) == 3 && length(output.sample_app.services) == 2 && output.url != null
     error_message = "The switches must create the load balancer, both services and the NAT gateway."
   }
 }
@@ -108,6 +108,8 @@ run "deployer_can_only_change_its_own_app" {
     listener_rule_arn  = "arn:aws:elasticloadbalancing:ap-south-1:123456789012:listener-rule/app/x/1/2/3"
     task_family        = "sample-app-test"
     execution_role_arn = "arn:aws:iam::123456789012:role/execution"
+    alerts_topic_arn   = "arn:aws:sns:ap-south-1:123456789012:alerts"
+    log_group_arn      = "arn:aws:logs:ap-south-1:123456789012:log-group:/deployhub/sample-app-test"
   }
 
   assert {

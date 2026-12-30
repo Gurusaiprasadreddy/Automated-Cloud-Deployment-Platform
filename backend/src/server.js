@@ -5,7 +5,9 @@ import { AwsDriver } from './deployment-engine/drivers/aws.js';
 import { DockerDriver } from './deployment-engine/drivers/docker.js';
 import { SimulatedDriver } from './deployment-engine/drivers/simulated.js';
 import { DeploymentEngine } from './deployment-engine/engine.js';
+import { LiveWatcher } from './deployment-engine/watcher.js';
 import './models/index.js';
+import { Alerts } from './services/alerts.js';
 
 const createDriver = (config) => ({
   simulated: () => new SimulatedDriver(),
@@ -20,9 +22,11 @@ async function main() {
   await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
 
   const engine = new DeploymentEngine({ driver: createDriver(config) });
+  const watcher = new LiveWatcher({ engine, alerts: new Alerts({ engine }) });
   await engine.recover();
+  watcher.start();
 
-  const server = createApp({ config, engine }).listen(config.PORT, (err) => {
+  const server = createApp({ config, engine, watcher }).listen(config.PORT, (err) => {
     if (err) throw err;
     console.log(`DeployHub API on http://localhost:${config.PORT} (driver: ${engine.driver.name})`);
   });
@@ -31,6 +35,7 @@ async function main() {
     console.log('Finishing running deployments before exit. Press Ctrl+C again to force.');
     process.once('SIGINT', () => process.exit(1));
     server.close();
+    watcher.stop();
     await engine.stop();
     server.closeAllConnections();
     await mongoose.disconnect();

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Monitoring, WatchBadge } from '../components/Monitoring.jsx';
 import { ProjectForm } from '../components/ProjectForm.jsx';
 import { ErrorNote, StatTiles, StatusBadge } from '../components/ui.jsx';
 import { WebhookSetup } from '../components/WebhookSetup.jsx';
@@ -14,7 +15,7 @@ const SCENARIOS = [
   ['crash_after_switch', 'New version crashes after going live'],
 ];
 
-function Slots({ live, current }) {
+function Slots({ live, current, watch }) {
   return (
     <section className="slots" aria-label="Blue and green slots">
       {['blue', 'green'].map((slot) => {
@@ -29,7 +30,7 @@ function Slots({ live, current }) {
             {candidate && !isLive ? (
               <><strong>v{candidate.version}</strong><StatusBadge status={candidate.status} />{hasTraffic && <span>Receiving all traffic</span>}</>
             ) : isLive ? (
-              <><strong>{live.version ? `v${live.version}` : 'Earlier release'}</strong><span>{candidateHasTraffic ? 'On standby for rollback' : 'Receiving all traffic'}</span></>
+              <><strong>{live.version ? `v${live.version}` : 'Earlier release'}</strong><span>{candidateHasTraffic ? 'On standby for rollback' : 'Receiving all traffic'}</span>{!current && <WatchBadge watch={watch} />}</>
             ) : (
               <><strong className="muted">Empty</strong><span className="muted">The next release starts here{live?.slot || slot === 'blue' ? '' : ' after blue'}</span></>
             )}
@@ -176,7 +177,7 @@ export function Project() {
   const refresh = () => { history.reload(); details.reload(); };
 
   if (!data) return error ? <ErrorNote error={error} /> : <p className="muted">Loading…</p>;
-  const { project, stats, driver, scenarios, url } = data;
+  const { project, stats, driver, scenarios, url, watch } = data;
   const needsTarget = driver === 'aws' && !project.aws;
   return (
     <>
@@ -189,13 +190,15 @@ export function Project() {
       <ErrorNote error={error ?? history.error} />
       {needsTarget && <p className="warn-note">This project has no AWS target yet. Add it under Settings to start deploying.</p>}
       <div className="tabs" role="group" aria-label="Project sections">
-        {[['releases', 'Releases'], ['settings', 'Settings']].map(([key, label]) => (
+        {[['releases', 'Releases'], ['monitoring', 'Monitoring'], ['settings', 'Settings']].map(([key, label]) => (
           <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>
         ))}
       </div>
-      {tab === 'settings' ? <Settings data={data} reload={refresh} /> : (
+      {tab === 'monitoring' && <Monitoring projectId={id} project={project} driver={driver} canBreak={scenarios && !current && Boolean(project.live)} />}
+      {tab === 'settings' && <Settings data={data} reload={refresh} />}
+      {tab === 'releases' && (
         <>
-          <Slots live={project.live} current={current} />
+          <Slots live={project.live} current={current} watch={watch} />
           {stats.finished > 0 && <StatTiles stats={stats} />}
           <section className="panel"><h2>Deployment history</h2>
             {history.data ? <History deployments={deployments} liveId={project.live?.deployment} onRedeploy={refresh} /> : <p className="muted">Loading…</p>}

@@ -19,7 +19,7 @@ const otherSlot = (slot) => (slot === 'blue' ? 'green' : 'blue');
  * Any failure once a candidate exists: rolling_back > rolled_back (or failed,
  * when there was no earlier release to fall back to).
  *
- * Emits `deployment:<id>` with { type: 'log' | 'status', data }.
+ * Emits `deployment:<id>` with { type: 'log' | 'status', data }, and `finished` with (project, deployment).
  */
 export class DeploymentEngine extends EventEmitter {
   #running = new Map(); // projectId -> promise
@@ -252,7 +252,8 @@ export class DeploymentEngine extends EventEmitter {
     let status = ctx.previous ? 'rolled_back' : 'failed';
     try {
       await this.#step(ctx, () => this.driver.rollback(ctx));
-      if (ctx.previous) await ctx.log(`${ctx.previous.version ? `Version ${ctx.previous.version}` : 'The earlier release'} is serving traffic`);
+      const previous = ctx.previous?.version ? `Version ${ctx.previous.version}` : 'The earlier release';
+      if (ctx.previous) await ctx.log(ctx.deployment.trigger === 'recovery' ? `${previous} has the traffic again, but it was not healthy` : `${previous} is serving traffic`);
     } catch (err) {
       status = 'failed';
       await ctx.log(`Rollback failed, manual action needed: ${err.message}`, 'error');
@@ -284,6 +285,7 @@ export class DeploymentEngine extends EventEmitter {
       durationMs: finishedAt - ctx.deployment.startedAt,
     });
     this.#seq.delete(String(ctx.deployment._id));
+    this.emit('finished', ctx.project, ctx.deployment);
   }
 
   async #setStatus(ctx, status, extra = {}) {

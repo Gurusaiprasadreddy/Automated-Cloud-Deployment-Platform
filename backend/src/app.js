@@ -9,8 +9,8 @@ import { authRoutes } from './routes/auth.js';
 import { deploymentRoutes } from './routes/deployments.js';
 import { healthDefaults, projectRoutes } from './routes/projects.js';
 
-export function createApp({ config, engine, authLimit = 20 }) {
-  const deps = { config, engine, authLimit };
+export function createApp({ config, engine, watcher, authLimit = 20 }) {
+  const deps = { config, engine, watcher, authLimit };
   const app = express();
   app.use(helmet());
 

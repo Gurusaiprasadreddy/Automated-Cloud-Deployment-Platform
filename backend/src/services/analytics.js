@@ -1,9 +1,9 @@
 import { Deployment } from '../models/index.js';
 
-/** Statistics over finished deployments of one driver, so simulated, local and AWS results never mix. Averages are null when there is no data. */
+/** Statistics over finished deployments of one driver, without automatic recoveries, so simulated, local and AWS results never mix. Averages are null when there is no data. */
 export async function deploymentStats(projectIds, driver) {
   const [row] = await Deployment.aggregate([
-    { $match: { project: { $in: projectIds }, driver, status: { $in: ['succeeded', 'rolled_back', 'failed'] } } },
+    { $match: { project: { $in: projectIds }, driver, trigger: { $ne: 'recovery' }, status: { $in: ['succeeded', 'rolled_back', 'failed'] } } },
     {
       $group: {
         _id: null,

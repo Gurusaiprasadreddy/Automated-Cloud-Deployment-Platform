@@ -1,4 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { CloudWatchClient, GetMetricDataCommand } from '@aws-sdk/client-cloudwatch';
+import { CloudWatchLogsClient, DescribeLogStreamsCommand, GetLogEventsCommand } from '@aws-sdk/client-cloudwatch-logs';
 import { DescribeImagesCommand, ECRClient } from '@aws-sdk/client-ecr';
 import {
   DescribeServicesCommand, DescribeTaskDefinitionCommand, ECSClient, RegisterTaskDefinitionCommand, UpdateServiceCommand,
@@ -6,6 +8,7 @@ import {
 import {
   DescribeRulesCommand, DescribeTargetHealthCommand, ElasticLoadBalancingV2Client, ModifyRuleCommand,
 } from '@aws-sdk/client-elastic-load-balancing-v2';
+import { PublishCommand, SNSClient } from '@aws-sdk/client-sns';
 import { Build } from '../../models/index.js';
 
 const CONTAINER = 'app'; // name used by the Terraform app module
@@ -17,11 +20,25 @@ const TASK_FIELDS = [
   'requiresCompatibilities', 'cpu', 'memory', 'runtimePlatform', 'ephemeralStorage', 'pidMode', 'ipcMode', 'proxyConfiguration',
 ];
 
+const sum = (a, b) => a + b;
+// During a release both slots report. Counts are added; for the rest the worse slot is shown.
+const METRICS = [
+  { id: 'requests', label: 'Requests', unit: 'per minute', namespace: 'AWS/ApplicationELB', name: 'RequestCount', stat: 'Sum', merge: sum },
+  { id: 'errors', label: 'Server errors', unit: 'per minute', namespace: 'AWS/ApplicationELB', name: 'HTTPCode_Target_5XX_Count', stat: 'Sum', merge: sum },
+  { id: 'latency', label: 'Response time, 95th percentile', unit: 'ms', namespace: 'AWS/ApplicationELB', name: 'TargetResponseTime', stat: 'p95', merge: Math.max, scale: 1000 },
+  { id: 'cpu', label: 'CPU', unit: '%', namespace: 'AWS/ECS', name: 'CPUUtilization', stat: 'Average', merge: Math.max },
+  { id: 'memory', label: 'Memory', unit: '%', namespace: 'AWS/ECS', name: 'MemoryUtilization', stat: 'Average', merge: Math.max },
+];
+const METRICS_CACHE_MS = 55_000; // CloudWatch charges for every metric read, and has one value a minute
+
 function defaultClients(region) {
   return {
     ecs: new ECSClient({ region }),
     elb: new ElasticLoadBalancingV2Client({ region }),
     ecr: new ECRClient({ region }),
+    cloudwatch: new CloudWatchClient({ region }),
+    logs: new CloudWatchLogsClient({ region }),
+    sns: new SNSClient({ region }),
   };
 }
 
@@ -34,7 +51,9 @@ const otherSlot = (slot) => (slot === 'blue' ? 'green' : 'blue');
  */
 export class AwsDriver {
   name = 'aws';
+  recoveryGraceMs = 180_000; // ECS replaces failed tasks itself, which usually takes a minute or two
   #clients = new Map();
+  #metrics = new Map(); // projectId -> { at, charts }
 
   constructor({ createClients = defaultClients, pollMs = 5000 } = {}) {
     this.createClients = createClients;
@@ -172,8 +191,10 @@ export class AwsDriver {
     const healthy = targets.filter((t) => t.TargetHealth.State === 'healthy');
     const problem = targets.find((t) => t.TargetHealth.State !== 'healthy')?.TargetHealth;
     const summary = targets.length ? `${healthy.length} of ${targets.length} tasks healthy` : 'no tasks are registered';
+    // A live service still works while ECS replaces one of several tasks. A new version must be healthy completely.
+    const enough = ctx.watching ? 1 : targets.length;
     return {
-      healthy: targets.length > 0 && healthy.length === targets.length,
+      healthy: healthy.length > 0 && healthy.length >= enough,
       detail: problem ? `${summary} (${problem.Description ?? problem.Reason ?? problem.State})` : summary,
     };
   }
@@ -190,6 +211,72 @@ export class AwsDriver {
 
   async retire(ctx) {
     if (ctx.previous) await this.#stop(ctx, ctx.previous.slot);
+  }
+
+  async metrics(project, { from, to }) {
+    const cached = this.#metrics.get(String(project._id));
+    if (cached && Date.now() - cached.at < METRICS_CACHE_MS) return cached.charts;
+    const { cloudwatch, target } = this.#aws(project);
+    const loadBalancer = target.listenerRuleArn.split(':listener-rule/')[1].split('/').slice(0, 3).join('/');
+    const dimensions = (namespace, slot) => (namespace === 'AWS/ECS'
+      ? { ClusterName: target.cluster, ServiceName: target.services[slot] }
+      : { LoadBalancer: loadBalancer, TargetGroup: target.targetGroupArns[slot].split(':').at(-1) });
+
+    const input = {
+      StartTime: from, EndTime: to, ScanBy: 'TimestampAscending',
+      MetricDataQueries: METRICS.flatMap((m) => ['blue', 'green'].map((slot) => ({
+        Id: `${m.id}_${slot}`,
+        MetricStat: {
+          Metric: {
+            Namespace: m.namespace, MetricName: m.name,
+            Dimensions: Object.entries(dimensions(m.namespace, slot)).map(([Name, Value]) => ({ Name, Value })),
+          },
+          Period: 60, Stat: m.stat,
+        },
+      }))),
+    };
+    const merged = new Map(METRICS.map((m) => [m.id, new Map()]));
+    let NextToken;
+    do {
+      const page = await cloudwatch.send(new GetMetricDataCommand({ ...input, NextToken }));
+      for (const result of page.MetricDataResults ?? []) {
+        const metric = METRICS.find((m) => result.Id.startsWith(`${m.id}_`));
+        const points = merged.get(metric.id);
+        result.Timestamps.forEach((time, i) => {
+          const at = time.getTime();
+          const value = result.Values[i] * (metric.scale ?? 1);
+          points.set(at, points.has(at) ? metric.merge(points.get(at), value) : value);
+        });
+      }
+      NextToken = page.NextToken;
+    } while (NextToken);
+    const charts = METRICS.map(({ id, label, unit }) => ({ id, label, unit, points: [...merged.get(id)].sort((a, b) => a[0] - b[0]) }));
+    this.#metrics.set(String(project._id), { at: Date.now(), charts });
+    return charts;
+  }
+
+  async logs(project) {
+    const { logs, target } = this.#aws(project);
+    if (!target.logGroup) throw new Error('The AWS target has no log group. Paste the Terraform output under Settings again.');
+    const { logStreams = [] } = await logs.send(new DescribeLogStreamsCommand({
+      logGroupName: target.logGroup, orderBy: 'LastEventTime', descending: true, limit: 4,
+    }));
+    const pages = await Promise.all(logStreams.map((s) => logs.send(new GetLogEventsCommand({
+      logGroupName: target.logGroup, logStreamName: s.logStreamName, limit: 100, startFromHead: false,
+    }))));
+    return pages.flatMap((p) => p.events ?? []).sort((a, b) => a.timestamp - b.timestamp).slice(-100)
+      .map((e) => ({ at: new Date(e.timestamp).toISOString(), message: e.message.slice(0, 2000) }));
+  }
+
+  async notify(project, { subject, message }) {
+    const { sns, target } = this.#aws(project);
+    if (!target.alertsTopicArn) return false;
+    await sns.send(new PublishCommand({
+      TopicArn: target.alertsTopicArn,
+      Subject: subject.replace(/[^\x20-\x7e]/g, ' ').slice(0, 99), // SNS accepts printable ASCII below 100 characters
+      Message: message,
+    }));
+    return true;
   }
 
   async #sendTrafficTo(ctx, slot) {

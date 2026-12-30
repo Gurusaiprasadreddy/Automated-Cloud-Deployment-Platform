@@ -59,10 +59,24 @@ resource "aws_iam_role_policy" "release" {
         Resource = var.repository_arn
       },
       {
+        Sid      = "Alerts"
+        Effect   = "Allow"
+        Action   = "sns:Publish"
+        Resource = var.alerts_topic_arn
+      },
+      {
+        # The group itself for listing its streams, and the streams for reading them.
+        Sid      = "Logs"
+        Effect   = "Allow"
+        Action   = ["logs:DescribeLogStreams", "logs:GetLogEvents"]
+        Resource = [var.log_group_arn, "${var.log_group_arn}:*"]
+      },
+      {
         # AWS does not support limiting these read-only actions to a resource.
         Sid    = "Read"
         Effect = "Allow"
         Action = [
+          "cloudwatch:GetMetricData",
           "ecs:DescribeTaskDefinition",
           "elasticloadbalancing:DescribeRules",
           "elasticloadbalancing:DescribeTargetHealth",

@@ -34,6 +34,10 @@ GitHub must be able to reach the API. Start a tunnel to port 4000, set `PUBLIC_U
 
 Real builds, containers, traffic switching and downtime measurements, without a cloud account. See [docs/LOCAL-DOCKER.md](docs/LOCAL-DOCKER.md).
 
+## Monitoring and self-repair
+
+DeployHub watches the live version, raises alerts, shows charts and logs, and replaces a version that stops working. See [docs/MONITORING.md](docs/MONITORING.md).
+
 ## Release to AWS
 
 See [docs/AWS-DRIVER.md](docs/AWS-DRIVER.md).
@@ -57,4 +61,4 @@ See [docs/AWS-DRIVER.md](docs/AWS-DRIVER.md).
 | `sample-app/` | Example application, Dockerfile and image checks |
 | `.github/workflows/build.yml` | Build pipeline |
 | `infrastructure/terraform/` | AWS code: `foundation`, `dev` and `prod` environments, and shared modules |
-| `docs/` | [Specification](docs/SPEC.md), [pipeline guide](docs/CI.md) and [infrastructure guide](docs/INFRASTRUCTURE.md) |
+| `docs/` | [Specification](docs/SPEC.md), [pipeline guide](docs/CI.md), [monitoring guide](docs/MONITORING.md), measured results and [infrastructure guide](docs/INFRASTRUCTURE.md) |

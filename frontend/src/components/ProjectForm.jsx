@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ErrorNote, Field } from './ui.jsx';
 
-export const blankProject = (health) => ({ name: '', repo: { fullName: '', branch: 'main' }, containerPort: 3000, appPath: '.', health });
+export const blankProject = (health) => ({ name: '', repo: { fullName: '', branch: 'main' }, containerPort: 3000, appPath: '.', autoRecover: true, health });
 
 const HEALTH_NUMBERS = [
   ['intervalSeconds', 'Seconds between checks', 60],
@@ -17,6 +17,7 @@ export function ProjectForm({ project, driver, submitLabel, onSubmit, pending, e
     repo: { ...project.repo },
     containerPort: project.containerPort,
     appPath: project.appPath ?? '.',
+    autoRecover: project.autoRecover ?? true,
     health: { ...project.health },
   }));
   const bind = (group, key) => ({
@@ -53,6 +54,10 @@ export function ProjectForm({ project, driver, submitLabel, onSubmit, pending, e
           ))}
         </div>
       </details>
+      <label className="check">
+        <input type="checkbox" checked={form.autoRecover} onChange={({ target }) => setForm((f) => ({ ...f, autoRecover: target.checked }))} />
+        <span>Repair the live version automatically<small>If it stops working after its release, DeployHub starts it again or goes back to an earlier version.</small></span>
+      </label>
       <ErrorNote error={error} />
       <div className="actions">
         <button className="primary" disabled={pending}>{pending ? 'Saving…' : submitLabel}</button>

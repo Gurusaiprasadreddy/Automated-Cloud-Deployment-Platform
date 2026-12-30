@@ -130,14 +130,20 @@ export class DockerDriver {
       await ctx.log('Demo: killing the container while it serves traffic', 'warn');
       await this.#docker(['kill', container]);
     }
-    const state = JSON.parse(await this.#docker(['inspect', '-f', '{{json .State}}', container]));
+    const inspected = await this.#docker(['inspect', '-f', '{{json .State}}', container]).catch((err) => {
+      if (NOT_FOUND.test(err.message)) return null;
+      throw err;
+    });
+    if (!inspected) return { healthy: false, detail: 'the container does not exist' };
+    const state = JSON.parse(inspected);
     if (!state.Running || state.Restarting) return { healthy: false, detail: `the container stopped with exit code ${state.ExitCode}` };
     const address = (await this.#docker(['port', container, `${project.containerPort}/tcp`])).split('\n')[0];
     const target = `GET ${project.health.path}`;
+    const started = performance.now();
     try {
       const res = await fetch(`http://${address}${project.health.path}`, { signal: AbortSignal.timeout(3000), redirect: 'manual' });
       await res.arrayBuffer();
-      return { healthy: res.status === 200, detail: `${target} returned ${res.status}` };
+      return { healthy: res.status === 200, detail: `${target} returned ${res.status}`, latencyMs: Math.round((performance.now() - started) * 10) / 10 };
     } catch (err) {
       return { healthy: false, detail: `${target} got no answer (${err.cause?.code ?? err.name})` };
     }
@@ -159,6 +165,26 @@ export class DockerDriver {
 
   async retire(ctx) {
     if (ctx.previous) await this.#stop(ctx, ctx.previous.slot);
+  }
+
+  async breakLive(project) {
+    await this.#docker(['kill', this.#names(project).slot(project.live.slot)]);
+  }
+
+  async usage({ project, slot }) {
+    const stats = JSON.parse(await this.#docker(['stats', '--no-stream', '--format', '{{json .}}', this.#names(project).slot(slot)]));
+    return { cpuPercent: parseFloat(stats.CPUPerc), memoryMb: megabytes(stats.MemUsage) };
+  }
+
+  async logs(project) {
+    const lines = [];
+    await this.#docker(['logs', '--timestamps', '--tail', '100', this.#names(project).slot(project.live.slot)], {
+      onLine: (line) => {
+        const space = line.indexOf(' ');
+        lines.push({ at: line.slice(0, space), message: line.slice(space + 1, space + 2000) });
+      },
+    });
+    return lines.sort((a, b) => a.at.localeCompare(b.at)); // output and errors arrive separately
   }
 
   /** Address where the live release can be opened, or null before the first release. */
@@ -253,6 +279,13 @@ export class DockerDriver {
   }
 }
 
+/** "35.1MiB / 512MiB" -> 36.8 */
+function megabytes(text) {
+  const [, value, unit] = text.match(/^([\d.]+)\s*([KMG]?i?B)/);
+  const bytes = { B: 1, KiB: 2 ** 10, MiB: 2 ** 20, GiB: 2 ** 30 }[unit];
+  return Math.round((value * bytes) / 1e5) / 10;
+}
+
 function proxyConfig(upstream, slot) {
   const which = `location = ${SLOT_PATH} { return 200 "${slot ?? 'none'}"; }`;
   if (!upstream) return `server {\n  listen 80;\n  ${which}\n  location / { return 503 "No version has been released yet\\n"; }\n}\n`;
@@ -260,7 +293,10 @@ function proxyConfig(upstream, slot) {
   listen 80;
   ${which}
   # Looked up while running, so the proxy starts even when a container is missing.
+  # An upstream block could reuse connections, but it lost requests during switches when tested.
   resolver 127.0.0.11 valid=2s;
+  # During a reload, connections in use get an answer before they are closed.
+  keepalive_min_timeout 2s;
   location / {
     set $upstream http://${upstream};
     proxy_pass $upstream;

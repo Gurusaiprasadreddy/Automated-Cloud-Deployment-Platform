@@ -5,7 +5,10 @@ output "url" {
 
 output "sample_app" {
   description = "Identifiers to paste into the DeployHub project settings."
-  value       = merge(module.sample_app.deployment, { cluster = aws_ecs_cluster.main.name })
+  value = merge(module.sample_app.deployment, {
+    cluster          = aws_ecs_cluster.main.name
+    alerts_topic_arn = module.monitoring.topic_arn
+  })
 }
 
 output "billed_by_the_hour" {

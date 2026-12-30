@@ -39,6 +39,8 @@ flowchart LR
 | Simulated driver | Stands in for AWS in development and tests | Built |
 | Docker driver | Real releases to containers on one computer, for demonstrations without a cloud ([guide](LOCAL-DOCKER.md)) | Built and measured |
 | AWS driver | Same interface, using ECS, Elastic Load Balancing and ECR ([guide](AWS-DRIVER.md)) | Built and tested against a fake AWS; not yet run on real AWS |
+| Live watcher | Checks live versions, replaces broken ones, raises alerts ([guide](MONITORING.md)) | Built; measured on local Docker |
+| Monitoring | Charts, app output and alerts, from Docker or CloudWatch | Built; the CloudWatch and SNS parts have not run on real AWS |
 | Build workflow | Test, build, verify, push to ECR ([details](CI.md)) | Built; the push to ECR is untested until AWS exists |
 | Build result | GitHub's `workflow_run` webhook tells DeployHub how the build ended | Built |
 | Terraform | Network, cluster, load balancer, registry, CI role, budget ([details](INFRASTRUCTURE.md)) | Written and tested offline; not yet applied |
@@ -80,16 +82,18 @@ Rules the engine keeps:
 - **A stuck step ends.** Each driver call has a 15-minute limit.
 - **Manual rollback is a redeploy.** It reuses an earlier image and passes through the same health checks.
 
-Limits today: the API must run as **one process**, because the queue worker and the event stream live in its memory. The engine does not watch releases after baking ends; that is stage 6.
+Limits today: the API must run as **one process**, because the queue worker and the event stream live in its memory. A separate watcher checks releases after baking ends, and only while the API runs.
 
 ## 4. Data model (Built)
 
 | Collection | Main fields | Constraints |
 |---|---|---|
 | `users` | `name`, `email`, `passwordHash` | Unique `email` |
-| `projects` | `owner`, `name`, `repo{fullName, branch}`, `containerPort`, `appPath`, `health{…}`, `webhookSecret`, `lastVersion`, `aws{…}`, `live{driver, slot, deployment, version, imageUri, since}` | Unique `owner + name`; an AWS target belongs to one project |
+| `projects` | `owner`, `name`, `repo{fullName, branch}`, `containerPort`, `appPath`, `autoRecover`, `health{…}`, `webhookSecret`, `lastVersion`, `aws{…}`, `live{driver, slot, deployment, version, imageUri, since}` | Unique `owner + name`; an AWS target belongs to one project |
 | `builds` | `project`, `sha`, `conclusion`, `url` | Unique `project + sha`; removed after 30 days |
 | `deployments` | `project`, `version`, `trigger`, `commit`, `imageUri`, `slot`, `status`, `active`, `driver`, `trafficSwitched`, `failure{stage, reason}`, `stages[]`, `durationMs`, `rollbackDurationMs`, `traffic{requests, failed, longestOutageMs, observedMs}`, `deliveryId` | Unique `project + version`; one `active` per project; unique `project + deliveryId` |
+| `alerts` | `project`, `deployment`, `at`, `level`, `title`, `detail`, `delivery` | Removed after 90 days |
+| `samples` | `project`, `at`, `latencyMs`, `cpuPercent`, `memoryMb` | Removed after one day; local Docker only |
 | `deploymentlogs` | `deployment`, `seq`, `at`, `level`, `stage`, `message` | Unique `deployment + seq` |
 
 `driver` records where a release ran, so results from the simulator, local Docker and AWS are never mixed.
@@ -108,6 +112,9 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 | `POST /api/projects/:id/webhook-secret` | Replace the webhook secret |
 | `GET /api/projects/:id/deployments?limit&before` | History, newest first |
 | `POST /api/projects/:id/deployments` | Deploy now; `scenario` applies to the simulator and Docker drivers only |
+| `GET /api/projects/:id/monitoring` | Live health, charts of the last hour, recent alerts |
+| `GET /api/projects/:id/logs` | Newest output of the live app |
+| `POST /api/projects/:id/break` | Break the live version for a demonstration; not available on AWS |
 | `GET /api/deployments/:id` | One deployment |
 | `POST /api/deployments/:id/redeploy` | Release an earlier successful version again |
 | `GET /api/deployments/:id/events` | Server-Sent Events: `log`, `status`, `end` |
@@ -134,7 +141,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 | Traffic | The rule forwards to both target groups with weights 100/0; a switch swaps the weights |
 | Registry | One ECR repository per project, immutable tags, image scanning, a lifecycle rule for old images |
 | Logs | One CloudWatch log group per project with 14-day retention in dev and 90-day in prod |
-| Alerts | SNS topic with alarms for server errors and unhealthy tasks; DeployHub's own rollback messages follow in stage 7 |
+| Alerts | SNS topic for DeployHub's alerts, and alarms for server errors and unhealthy tasks |
 
 **Why two ECS services.** ECS also offers built-in blue-green deployments, and task sets with an external controller. Two ordinary services keep the release and rollback decisions in DeployHub, which is what this project sets out to demonstrate, and map directly to the driver interface. The cost is more code than the built-in option.
 
@@ -168,13 +175,13 @@ Signing out clears the cookie but does not revoke a copied token before it expir
 | 3. Build pipeline | Sample application, image, workflow | A push produces a verified image; ECR push is ready to switch on | Built |
 | 4. Infrastructure | Terraform stacks | `apply` and `destroy` both run cleanly; a push publishes to ECR | Code ready; needs an AWS account |
 | 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | Code ready; needs an AWS account |
-| 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | |
-| 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | |
-| 8. Evaluation | Measured results | Every row in section 10 has data | |
+| 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | Built and measured on local Docker; AWS part needs an AWS account |
+| 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | Built; email and CloudWatch need an AWS account |
+| 8. Evaluation | Measured results | Every row in section 10 has data | Local Docker results done, except rebuilding the infrastructure and scaling; AWS results open |
 
 ## 10. Evaluation plan
 
-Use only deployments whose `driver` is `aws` for claims about AWS. Results from `docker` are real but describe one computer; ten runs of the first four experiments are in [LOCAL-DOCKER.md](LOCAL-DOCKER.md#downtime-test). Never use `simulated`. Repeat each test at least 10 times and report the median and the range.
+Use only deployments whose `driver` is `aws` for claims about AWS. Results from `docker` are real but describe one computer; they are in [LOCAL-DOCKER.md](LOCAL-DOCKER.md#downtime-test). Never use `simulated`. Repeat each test at least 10 times and report the median and the range.
 
 | Experiment | Method | Measure |
 |---|---|---|

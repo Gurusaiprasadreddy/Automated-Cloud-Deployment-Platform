@@ -24,3 +24,8 @@ output "execution_role_arn" {
   description = "Role ECS uses to start tasks."
   value       = local.execution_role_arn
 }
+
+output "log_group_arn" {
+  description = "Log group of both slots."
+  value       = aws_cloudwatch_log_group.app.arn
+}

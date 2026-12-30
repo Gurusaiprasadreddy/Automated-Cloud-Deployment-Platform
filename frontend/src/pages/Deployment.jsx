@@ -16,7 +16,7 @@ const FAILED_AT = {
 function Pipeline({ deployment: d }) {
   const reached = new Map(d.stages.map((s) => [s.status, s.at]));
   const failedAt = d.failure?.stage;
-  const steps = PATH.filter((s) => s !== 'building' || d.trigger !== 'redeploy').map((status) => {
+  const steps = PATH.filter((s) => s !== 'building' || !['redeploy', 'recovery'].includes(d.trigger)).map((status) => {
     const state = status === failedAt ? 'broken'
       : status === d.status && status !== 'succeeded' ? 'now'
       : reached.has(status) ? 'done' : 'todo';
@@ -86,7 +86,7 @@ export function Deployment() {
       {d.failure?.reason && (
         <div className="error-note">
           <b>{FAILED_AT[d.failure.stage] ?? 'The deployment failed'}.</b> {d.failure.reason}.{' '}
-          {d.status === 'rolled_back' && (d.trafficSwitched
+          {d.status === 'rolled_back' && d.trigger !== 'recovery' && (d.trafficSwitched
             ? 'Traffic was returned to the previous version.'
             : 'Traffic stayed on the previous version throughout.')}
         </div>

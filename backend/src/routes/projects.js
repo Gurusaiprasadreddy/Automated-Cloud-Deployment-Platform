@@ -2,8 +2,9 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { HttpError, parse } from '../middleware/errors.js';
-import { Build, Deployment, DeploymentLog, Project, SCENARIOS, TERMINAL } from '../models/index.js';
+import { Alert, Build, Deployment, DeploymentLog, Project, Sample, SCENARIOS, TERMINAL } from '../models/index.js';
 import { deploymentStats } from '../services/analytics.js';
+import { charts, recentAlerts } from '../services/monitoring.js';
 import { encrypt, generateSecret } from '../services/crypto.js';
 
 const int = (min, max) => z.number().int().min(min).max(max);
@@ -31,6 +32,8 @@ const awsSchema = z.object({
   listener_rule_arn: arn('elasticloadbalancing', 'listener-rule'),
   task_family: awsName,
   repository_url: z.string().regex(/^\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com\/[\w/.-]+$/, 'Must be an ECR repository URL'),
+  log_group: z.string().regex(/^[\w./#-]{1,512}$/).optional(),
+  alerts_topic_arn: z.string().regex(/^arn:aws:sns:[a-z0-9-]+:\d{12}:[\w-]+$/, 'Must be the ARN of an SNS topic').optional(),
 }).transform((t) => ({
   cluster: t.cluster,
   services: t.services,
@@ -38,6 +41,8 @@ const awsSchema = z.object({
   listenerRuleArn: t.listener_rule_arn,
   taskFamily: t.task_family,
   repositoryUrl: t.repository_url,
+  logGroup: t.log_group,
+  alertsTopicArn: t.alerts_topic_arn,
 }));
 
 const projectSchema = (defaults) => z.strictObject({
@@ -50,6 +55,7 @@ const projectSchema = (defaults) => z.strictObject({
   appPath: z.string().trim().max(200)
     .regex(/^(\.|[\w][\w.-]*(\/[\w][\w.-]*)*)$/, 'Use a folder inside the repository, such as sample-app, or a dot for the top folder')
     .default('.'),
+  autoRecover: z.boolean().default(true),
   health: z.strictObject({
     path: z.string().trim().max(200).regex(/^\/\S*$/, 'Must start with / and contain no spaces').default(defaults.path),
     intervalSeconds: int(1, 60).default(defaults.intervalSeconds),
@@ -82,7 +88,7 @@ export async function findProject(req, id) {
   return project;
 }
 
-export function projectRoutes({ config, engine }) {
+export function projectRoutes({ config, engine, watcher }) {
   const router = Router();
   const driver = engine.driver.name;
   const schema = projectSchema(healthDefaults(driver));
@@ -106,7 +112,7 @@ export function projectRoutes({ config, engine }) {
       deploymentStats(ids, driver),
       Promise.all(ids.map((id) => Deployment.findOne({ project: id }).sort({ version: -1 }))),
     ]);
-    res.json({ projects: projects.map((p, i) => ({ ...present(p), latest: latest[i] })), stats });
+    res.json({ projects: projects.map((p, i) => ({ ...present(p), latest: latest[i], watch: watcher?.status(p._id) ?? null })), stats });
   });
 
   router.post('/', async (req, res) => {
@@ -128,6 +134,7 @@ export function projectRoutes({ config, engine }) {
       webhook: webhook(project),
       stats: await deploymentStats([project._id], driver),
       driver,
+      watch: watcher?.status(project._id) ?? null,
       scenarios: Boolean(engine.driver.supportsScenarios),
       url: project.live?.driver === driver ? await engine.driver.url?.(project) ?? null : null,
     });
@@ -160,11 +167,45 @@ export function projectRoutes({ config, engine }) {
     }
     await engine.driver.destroy?.(project);
     const ids = await Deployment.distinct('_id', { project: project._id });
-    await Build.deleteMany({ project: project._id });
+    await Promise.all([Build, Alert, Sample].map((model) => model.deleteMany({ project: project._id })));
     await DeploymentLog.deleteMany({ deployment: { $in: ids } });
     await Deployment.deleteMany({ project: project._id });
     await project.deleteOne();
     res.status(204).end();
+  });
+
+  const findLive = async (req) => {
+    const project = await findProject(req, req.params.id);
+    if (!present(project).live) throw new HttpError(409, 'No version is live yet');
+    return project;
+  };
+
+  router.get('/:id/monitoring', async (req, res) => {
+    const project = await findProject(req, req.params.id);
+    const live = Boolean(present(project).live);
+    let metrics = [];
+    let metricsError = null;
+    if (live) {
+      // Monitoring being unavailable must not hide the alerts.
+      try { metrics = await charts(engine.driver, project); } catch (err) { metricsError = err.message; }
+    }
+    res.json({ live, watch: watcher?.status(project._id) ?? null, alerts: await recentAlerts(project), metrics, metricsError, hasLogs: Boolean(engine.driver.logs) });
+  });
+
+  router.get('/:id/logs', async (req, res) => {
+    const project = await findLive(req);
+    if (!engine.driver.logs) throw new HttpError(409, 'The simulator has no application logs');
+    const lines = await engine.driver.logs(project).catch((err) => { throw new HttpError(502, `Could not read the logs: ${err.message}`); });
+    res.json({ lines });
+  });
+
+  /** Demonstration only: stops the live release so that the watcher has something to repair. */
+  router.post('/:id/break', async (req, res) => {
+    const project = await findLive(req);
+    if (!engine.driver.supportsScenarios) throw new HttpError(409, 'Only local releases can be broken on purpose');
+    if (await Deployment.exists({ project: project._id, status: { $nin: TERMINAL } })) throw new HttpError(409, 'Wait for the running deployment to finish first');
+    await engine.driver.breakLive(project).catch((err) => { throw new HttpError(409, `Could not break it: ${err.message}`); });
+    res.status(202).json({ ok: true });
   });
 
   router.post('/:id/webhook-secret', async (req, res) => {
