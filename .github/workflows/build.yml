@@ -63,6 +63,17 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
+      # Without local copies, every build in the tests looks its base image up on Docker Hub.
+      - name: Download images
+        run: |
+          for image in node:24-alpine nginx:stable-alpine; do
+            for attempt in 1 2 3 4; do
+              docker pull --quiet "$image" && continue 2
+              sleep $((attempt * 5))
+            done
+            echo "::error::Could not download $image from Docker Hub"
+            exit 1
+          done
       - name: Test releases
         shell: bash # stops on a failure anywhere in the pipe
         run: npm run test:docker 2>&1 | tee "$RUNNER_TEMP/tests.txt"
