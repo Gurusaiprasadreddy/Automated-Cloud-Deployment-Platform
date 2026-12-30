@@ -62,19 +62,24 @@ The **Scenario** menu causes real faults:
 
 While a release replaces a live version, DeployHub requests the health path through the proxy every 100 ms. It counts an error, a 5xx answer or no answer within 2 seconds as a failure. The result is shown on the page of each release.
 
-Measured on 30 December 2026 with the sample app and default health settings, five releases of each kind, three projects running at the same time on one Windows 11 computer:
+Measured on 30 December 2026: ten releases of each kind, with the sample app at commit `51309e0` and the default health settings. Three projects ran at the same time on one Windows 11 computer with Docker 29.1.3.
 
 | Release | Result | Failed requests | Longest outage | Rollback time | Total time |
 |---|---|---|---|---|---|
-| Healthy | 5 of 5 succeeded | 0 of 1,089 | none | – | 28.5 s (26.9–30.3) |
-| Unhealthy | 5 of 5 rolled back | 0 of 753 | none | 1.5 s (1.4–2.7) | 20.8 s (20.3–24.3) |
-| Crash after going live | 5 of 5 rolled back | 267 of 893 | 5.8 s (5.4–6.0) | 1.1 s (0.9–1.5) | 25.4 s (24.9–27.0) |
+| Healthy | 10 of 10 succeeded | 0 of 1,995 | none | – | 25.3 s (24.7–26.2) |
+| Unhealthy | 10 of 10 rolled back | 0 of 1,359 | none | 1.4 s (1.3–2.0) | 18.3 s (17.9–19.6) |
+| Crash after going live | 10 of 10 rolled back | 509 of 1,597 | 5.4 s (5.3–5.7) | 0.9 s (0.8–1.3) | 22.5 s (21.6–23.4) |
 
-Times are the median, with the range in brackets. Builds used Docker's cache.
+Times are the median, with the range in brackets. The [raw data](results/local-docker-2026-12-30.csv) has one row for each release.
 
-A crash causes an outage because DeployHub waits for three failed checks, two seconds apart, before it rolls back. Fewer or faster checks shorten the outage, but make a rollback over a brief problem more likely.
+**Crash detection took 5.2 s (5.0–5.3).** It is the main part of the outage, because DeployHub waits for three failed checks, two seconds apart, before it rolls back. Fewer or faster checks shorten the outage, but make a rollback over a brief problem more likely. Detection starts when DeployHub sends the kill command, and rollback time includes removing the failed container, so the two add up to slightly more than the outage.
 
-The [evaluation plan](SPEC.md#10-evaluation-plan) asks for ten runs of each, and AWS results must be measured separately.
+What these results do not show:
+
+- Every release used the same commit and Docker's build cache. A release with changed code or dependencies takes longer to build.
+- The app received about ten small requests a second, not a heavy load.
+- An outage shorter than 100 ms could fall between two requests.
+- They say nothing about AWS, which must be measured separately with the same [evaluation plan](SPEC.md#10-evaluation-plan).
 
 ## Security
 

@@ -174,7 +174,7 @@ Signing out clears the cookie but does not revoke a copied token before it expir
 
 ## 10. Evaluation plan
 
-Use only deployments whose `driver` is `aws` for claims about AWS. Results from `docker` are real but describe one computer; the first ones are in [LOCAL-DOCKER.md](LOCAL-DOCKER.md#downtime-test). Never use `simulated`. Repeat each test at least 10 times and report the median and the range.
+Use only deployments whose `driver` is `aws` for claims about AWS. Results from `docker` are real but describe one computer; ten runs of the first four experiments are in [LOCAL-DOCKER.md](LOCAL-DOCKER.md#downtime-test). Never use `simulated`. Repeat each test at least 10 times and report the median and the range.
 
 | Experiment | Method | Measure |
 |---|---|---|
