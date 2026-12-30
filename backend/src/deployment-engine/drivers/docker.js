@@ -23,7 +23,8 @@ export class DockerDriver {
   supportsScenarios = true;
   #ports = new Map(); // projectId -> proxy port
 
-  constructor({ cloneUrl = (repo) => `https://github.com/${repo}.git`, buildHosts = [] } = {}) {
+  constructor({ cloneUrl = (repo) => `https://github.com/${repo}.git`, buildHosts = [], proxyImage = PROXY_IMAGE } = {}) {
+    this.proxyImage = proxyImage;
     this.cloneUrl = cloneUrl;
     this.buildHosts = buildHosts; // names resolved here and passed to builds, for networks where container DNS fails
   }
@@ -210,7 +211,7 @@ export class DockerDriver {
       try {
         await this.#docker([
           'run', '-d', '--name', names.proxy, '--label', names.label, '--network', names.network, '--restart', 'unless-stopped',
-          '-p', `127.0.0.1:${port}:80`, PROXY_IMAGE,
+          '-p', `127.0.0.1:${port}:80`, this.proxyImage,
         ], { signal, timeoutMs: 5 * 60_000 });
         break;
       } catch (err) {
@@ -227,21 +228,27 @@ export class DockerDriver {
   /** Reloads nginx with a new target. Open requests finish on the old one. */
   async #sendTrafficTo(ctx, slot) {
     const names = this.#names(ctx.project);
+    const url = await this.url(ctx.project);
+    if (!url) throw new Error('The proxy container is not running');
+    const answer = () => fetch(url + SLOT_PATH, { signal: AbortSignal.timeout(1000), headers: { Connection: 'close' } })
+      .then((res) => res.text()).catch(() => null);
+    const until = async (done, problem) => {
+      const deadline = Date.now() + 10_000;
+      while (!done(await answer())) {
+        if (Date.now() > deadline) throw new Error(problem);
+        await sleep(100, undefined, { signal: ctx.signal });
+      }
+    };
+
+    // A proxy that has just started cannot be reloaded until it answers requests.
+    await until((text) => text !== null, 'The proxy did not start within 10 seconds');
     const config = proxyConfig(slot && `${names.slot(slot)}:${ctx.project.containerPort}`, slot);
     await this.#docker([
       'exec', '-i', names.proxy, 'sh', '-c',
       'cat > /tmp/new.conf && cp /tmp/new.conf /etc/nginx/conf.d/default.conf && nginx -t -q && nginx -s reload',
     ], { input: config, signal: ctx.signal });
-
     // Reloading happens in the background, so ask the proxy itself where it sends traffic.
-    const url = await this.url(ctx.project) + SLOT_PATH;
-    const deadline = Date.now() + 10_000;
-    for (;;) {
-      const res = await fetch(url, { signal: AbortSignal.timeout(1000), headers: { Connection: 'close' } }).catch(() => null);
-      if (await res?.text().catch(() => null) === (slot ?? 'none')) break;
-      if (Date.now() > deadline) throw new Error(`The proxy did not switch to ${slot} within 10 seconds`);
-      await sleep(100, undefined, { signal: ctx.signal });
-    }
+    await until((text) => text === (slot ?? 'none'), `The proxy did not switch to ${slot} within 10 seconds`);
     if (slot) await ctx.log(`Proxy sends 100% of traffic to ${slot}`);
   }
 }
