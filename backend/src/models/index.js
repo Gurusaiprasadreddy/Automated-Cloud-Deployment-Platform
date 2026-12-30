@@ -17,6 +17,7 @@ const projectSchema = new Schema({
     branch: { type: String, required: true },
   },
   containerPort: { type: Number, required: true },
+  appPath: { type: String, default: '.' }, // folder with the Dockerfile; used by the docker driver
   health: {
     path: { type: String, required: true },
     intervalSeconds: { type: Number, required: true },
@@ -66,7 +67,7 @@ const deploymentSchema = new Schema({
   commit: { sha: String, message: String, author: String },
   sourceVersion: Number, // redeploy only: the version whose image is reused
   driver: { type: String, required: true }, // keeps simulated results separable from AWS results
-  scenario: { type: String, enum: SCENARIOS }, // simulated driver only
+  scenario: { type: String, enum: SCENARIOS }, // drivers with supportsScenarios only
   deliveryId: String, // GitHub delivery, for idempotency
   status: { type: String, enum: STATUSES, default: 'queued' },
   active: { type: Boolean, default: false }, // true while the engine is working on it
@@ -79,6 +80,8 @@ const deploymentSchema = new Schema({
   finishedAt: Date,
   durationMs: Number,
   rollbackDurationMs: Number,
+  // Requests sent through the proxy during the release
+  traffic: { requests: Number, failed: Number, longestOutageMs: Number, observedMs: Number },
 }, { timestamps: true });
 deploymentSchema.index({ project: 1, version: -1 }, { unique: true });
 // The database itself guarantees at most one running deployment per project.

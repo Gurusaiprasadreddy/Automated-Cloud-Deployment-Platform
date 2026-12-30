@@ -46,6 +46,11 @@ export function CopyField({ label, value }) {
   );
 }
 
+const NOT_AWS = {
+  simulated: 'These releases ran on the simulator. Their timings are not measurements.',
+  docker: 'These releases ran in Docker on the DeployHub computer. Their timings are real, but they are not AWS measurements.',
+};
+
 export function StatTiles({ stats }) {
   const tiles = [
     ['Success rate', percent(stats.successRate), `${stats.succeeded} of ${stats.finished} releases`],
@@ -60,11 +65,7 @@ export function StatTiles({ stats }) {
           <div key={label}><dt>{label}</dt><dd>{value}<small>{note}</small></dd></div>
         ))}
       </dl>
-      {stats.simulated > 0 && (
-        <p className="muted note">
-          {stats.simulated === stats.finished ? 'All' : stats.simulated} of these releases ran on the simulator. Their timings are not AWS measurements.
-        </p>
-      )}
+      {NOT_AWS[stats.driver] && <p className="muted note">{NOT_AWS[stats.driver]}</p>}
     </section>
   );
 }

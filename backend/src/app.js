@@ -18,7 +18,9 @@ export function createApp({ config, engine, authLimit = 20 }) {
     const ok = mongoose.connection.readyState === 1;
     res.status(ok ? 200 : 503).json({ ok });
   });
-  app.get('/api/meta', (req, res) => res.json({ driver: engine.driver.name, healthDefaults: healthDefaults(engine.driver.name) }));
+  app.get('/api/meta', (req, res) => res.json({
+    driver: engine.driver.name, healthDefaults: healthDefaults(engine.driver.name),
+  }));
   app.use('/api/webhooks', webhookRoutes(deps));
 
   app.use(express.json({ limit: '100kb' }), cookieParser());

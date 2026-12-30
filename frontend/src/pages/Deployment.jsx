@@ -74,7 +74,10 @@ export function Deployment() {
     ['Started', dateTime(d.startedAt)],
     ['Duration', d.durationMs != null && duration(d.durationMs)],
     ['Rollback took', d.rollbackDurationMs != null && duration(d.rollbackDurationMs)],
-    ['Ran on', d.driver === 'simulated' ? 'Simulator, not AWS' : 'AWS'],
+    ['Downtime test', d.traffic?.requests > 0 && (d.traffic.failed
+      ? `${d.traffic.failed} of ${d.traffic.requests} requests failed, longest outage ${duration(d.traffic.longestOutageMs)}`
+      : `No failures in ${d.traffic.requests} requests`)],
+    ['Ran on', { simulated: 'Simulator, not AWS', docker: 'Docker on the DeployHub computer, not AWS', aws: 'AWS' }[d.driver]],
   ].filter(([, value]) => value);
   return (
     <>

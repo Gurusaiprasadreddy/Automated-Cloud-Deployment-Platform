@@ -37,6 +37,7 @@ flowchart LR
 | API | Authentication, ownership checks, webhooks, event stream | Built |
 | Deployment engine | Order of release steps, health decisions, rollback, restart recovery | Built |
 | Simulated driver | Stands in for AWS in development and tests | Built |
+| Docker driver | Real releases to containers on one computer, for demonstrations without a cloud ([guide](LOCAL-DOCKER.md)) | Built and measured |
 | AWS driver | Same interface, using ECS, Elastic Load Balancing and ECR ([guide](AWS-DRIVER.md)) | Built and tested against a fake AWS; not yet run on real AWS |
 | Build workflow | Test, build, verify, push to ECR ([details](CI.md)) | Built; the push to ECR is untested until AWS exists |
 | Build result | GitHub's `workflow_run` webhook tells DeployHub how the build ended | Built |
@@ -86,12 +87,12 @@ Limits today: the API must run as **one process**, because the queue worker and 
 | Collection | Main fields | Constraints |
 |---|---|---|
 | `users` | `name`, `email`, `passwordHash` | Unique `email` |
-| `projects` | `owner`, `name`, `repo{fullName, branch}`, `containerPort`, `health{…}`, `webhookSecret`, `lastVersion`, `aws{…}`, `live{driver, slot, deployment, version, imageUri, since}` | Unique `owner + name`; an AWS target belongs to one project |
+| `projects` | `owner`, `name`, `repo{fullName, branch}`, `containerPort`, `appPath`, `health{…}`, `webhookSecret`, `lastVersion`, `aws{…}`, `live{driver, slot, deployment, version, imageUri, since}` | Unique `owner + name`; an AWS target belongs to one project |
 | `builds` | `project`, `sha`, `conclusion`, `url` | Unique `project + sha`; removed after 30 days |
-| `deployments` | `project`, `version`, `trigger`, `commit`, `imageUri`, `slot`, `status`, `active`, `driver`, `trafficSwitched`, `failure{stage, reason}`, `stages[]`, `durationMs`, `rollbackDurationMs`, `deliveryId` | Unique `project + version`; one `active` per project; unique `project + deliveryId` |
+| `deployments` | `project`, `version`, `trigger`, `commit`, `imageUri`, `slot`, `status`, `active`, `driver`, `trafficSwitched`, `failure{stage, reason}`, `stages[]`, `durationMs`, `rollbackDurationMs`, `traffic{requests, failed, longestOutageMs, observedMs}`, `deliveryId` | Unique `project + version`; one `active` per project; unique `project + deliveryId` |
 | `deploymentlogs` | `deployment`, `seq`, `at`, `level`, `stage`, `message` | Unique `deployment + seq` |
 
-`driver` records where a release ran, so simulated timings can be excluded from the evaluation.
+`driver` records where a release ran, so results from the simulator, local Docker and AWS are never mixed.
 
 ## 5. API (Built)
 
@@ -106,7 +107,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 | `GET`, `PUT`, `DELETE /api/projects/:id` | Read, replace settings, delete |
 | `POST /api/projects/:id/webhook-secret` | Replace the webhook secret |
 | `GET /api/projects/:id/deployments?limit&before` | History, newest first |
-| `POST /api/projects/:id/deployments` | Deploy now; `scenario` applies to the simulator only |
+| `POST /api/projects/:id/deployments` | Deploy now; `scenario` applies to the simulator and Docker drivers only |
 | `GET /api/deployments/:id` | One deployment |
 | `POST /api/deployments/:id/redeploy` | Release an earlier successful version again |
 | `GET /api/deployments/:id/events` | Server-Sent Events: `log`, `status`, `end` |
@@ -153,7 +154,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 | Webhook secrets | AES-256-GCM at rest, shown once, replaceable | Built |
 | Configuration | Validated at startup; `.env` is ignored by Git | Built |
 | AWS access | Separate IAM roles for builds, DeployHub and task start, limited to project resources | Written; not yet applied |
-| Registration | Closed after the first account while DeployHub releases to AWS | Built |
+| Registration | Closed after the first account unless DeployHub runs on the simulator | Built |
 | Production secrets | AWS Secrets Manager | Planned |
 
 Signing out clears the cookie but does not revoke a copied token before it expires. Behind a load balancer, set Express `trust proxy`, or all visitors share one rate limit.
@@ -173,7 +174,7 @@ Signing out clears the cookie but does not revoke a copied token before it expir
 
 ## 10. Evaluation plan
 
-Use only deployments whose `driver` is not `simulated`. Repeat each test at least 10 times and report the median and the range.
+Use only deployments whose `driver` is `aws` for claims about AWS. Results from `docker` are real but describe one computer; the first ones are in [LOCAL-DOCKER.md](LOCAL-DOCKER.md#downtime-test). Never use `simulated`. Repeat each test at least 10 times and report the median and the range.
 
 | Experiment | Method | Measure |
 |---|---|---|

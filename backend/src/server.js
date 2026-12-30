@@ -2,9 +2,16 @@ import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 import { AwsDriver } from './deployment-engine/drivers/aws.js';
+import { DockerDriver } from './deployment-engine/drivers/docker.js';
 import { SimulatedDriver } from './deployment-engine/drivers/simulated.js';
 import { DeploymentEngine } from './deployment-engine/engine.js';
 import './models/index.js';
+
+const createDriver = (config) => ({
+  simulated: () => new SimulatedDriver(),
+  docker: () => new DockerDriver({ buildHosts: config.DOCKER_BUILD_HOSTS }),
+  aws: () => new AwsDriver(),
+})[config.DEPLOY_DRIVER]();
 
 async function main() {
   const config = loadConfig();
@@ -12,7 +19,7 @@ async function main() {
   // The engine relies on unique indexes, so they must exist before it starts.
   await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
 
-  const engine = new DeploymentEngine({ driver: config.DEPLOY_DRIVER === 'aws' ? new AwsDriver() : new SimulatedDriver() });
+  const engine = new DeploymentEngine({ driver: createDriver(config) });
   await engine.recover();
 
   const server = createApp({ config, engine }).listen(config.PORT, (err) => {

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Deployment, DeploymentLog, Project } from '../models/index.js';
+import { startProbe } from './traffic-probe.js';
 
 class StageError extends Error {
   constructor(stage, message) {
@@ -136,14 +137,17 @@ export class DeploymentEngine extends EventEmitter {
     try {
       if (!ctx.imageUri) {
         await this.#setStatus(ctx, 'building');
-        ({ imageUri: ctx.imageUri } = await this.#step(ctx, () => driver.build(ctx)));
+        const built = await this.#step(ctx, () => driver.build(ctx));
+        ctx.imageUri = built.imageUri;
+        if (built.commit && !deployment.commit?.sha) ctx.commit = built.commit;
       }
 
       if (!ctx.previous && driver.findLive) ctx.previous = await this.#adopt(ctx);
 
       // Saved before anything is started, so recovery knows which slot to clean up.
       ctx.slot = ctx.previous ? otherSlot(ctx.previous.slot) : 'blue';
-      await this.#setStatus(ctx, 'deploying', { slot: ctx.slot, imageUri: ctx.imageUri });
+      await this.#setStatus(ctx, 'deploying', { slot: ctx.slot, imageUri: ctx.imageUri, ...(ctx.commit && { commit: ctx.commit }) });
+      await this.#watchTraffic(ctx);
       await this.#step(ctx, () => driver.deployCandidate(ctx));
 
       await this.#setStatus(ctx, 'validating');
@@ -180,6 +184,14 @@ export class DeploymentEngine extends EventEmitter {
       await ctx.log(`Could not stop the old release: ${err.message}`, 'warn');
     }
     await this.#finish(ctx, 'succeeded');
+  }
+
+  /** Measures what visitors experience from now until the deployment ends. Needs a live release to start from. */
+  async #watchTraffic(ctx) {
+    const url = ctx.previous && await this.driver.url?.(ctx.project).catch(() => null);
+    if (!url) return;
+    ctx.stopProbe = startProbe(url + ctx.project.health.path);
+    await ctx.log(`Sending a request to ${url} every 100 ms to measure downtime`);
   }
 
   /** Takes over a release that is already running, so the first deployment does not replace it in place. */
@@ -257,6 +269,13 @@ export class DeploymentEngine extends EventEmitter {
   }
 
   async #finish(ctx, status, extra = {}) {
+    if (ctx.stopProbe) {
+      const traffic = await ctx.stopProbe();
+      extra = { ...extra, traffic };
+      await ctx.log(traffic.failed
+        ? `Downtime test: ${traffic.failed} of ${traffic.requests} requests failed, longest outage ${(traffic.longestOutageMs / 1000).toFixed(1)} s`
+        : `Downtime test: all ${traffic.requests} requests succeeded`, traffic.failed ? 'warn' : 'info');
+    }
     const finishedAt = new Date();
     await this.#setStatus(ctx, status, {
       ...extra,

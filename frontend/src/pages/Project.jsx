@@ -9,7 +9,7 @@ import { useAction, useResource, useTitle } from '../services/hooks.js';
 
 const SCENARIOS = [
   ['healthy', 'Healthy release'],
-  ['build_failure', 'Tests fail during the build'],
+  ['build_failure', 'The build fails'],
   ['unhealthy', 'New version fails its health checks'],
   ['crash_after_switch', 'New version crashes after going live'],
 ];
@@ -40,16 +40,16 @@ function Slots({ live, current }) {
   );
 }
 
-function DeployControls({ projectId, driver, ready, onDeployed }) {
+function DeployControls({ projectId, driver, scenarios, ready, onDeployed }) {
   const [scenario, setScenario] = useState('healthy');
   const { run, pending, error } = useAction(async () => {
-    await api.post(`/projects/${projectId}/deployments`, driver === 'simulated' ? { scenario } : {});
+    await api.post(`/projects/${projectId}/deployments`, scenarios ? { scenario } : {});
     onDeployed();
   });
   return (
     <div className="deploy">
-      {driver === 'simulated' && (
-        <label className="field inline"><span>Simulate</span>
+      {scenarios && (
+        <label className="field inline"><span>Scenario</span>
           <select value={scenario} onChange={(e) => setScenario(e.target.value)}>
             {SCENARIOS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
@@ -149,7 +149,7 @@ function Settings({ data, reload }) {
         <button onClick={rotate.run} disabled={rotate.pending}>Generate new secret</button>
       </div>
       <div className="panel"><h2>Configuration</h2>
-        <ProjectForm project={project} submitLabel="Save changes" onSubmit={save.run} pending={save.pending} error={save.error}>
+        <ProjectForm driver={data.driver} project={project} submitLabel="Save changes" onSubmit={save.run} pending={save.pending} error={save.error}>
           {saved && <span role="status">Saved. Applies from the next deployment.</span>}
         </ProjectForm>
       </div>
@@ -176,14 +176,15 @@ export function Project() {
   const refresh = () => { history.reload(); details.reload(); };
 
   if (!data) return error ? <ErrorNote error={error} /> : <p className="muted">Loading…</p>;
-  const { project, stats, driver } = data;
+  const { project, stats, driver, scenarios, url } = data;
   const needsTarget = driver === 'aws' && !project.aws;
   return (
     <>
       <nav className="crumbs"><Link to="/">Projects</Link></nav>
       <header className="page-head">
-        <div><h1>{project.name}</h1><p className="muted">{project.repo.fullName}, branch {project.repo.branch}</p></div>
-        <DeployControls projectId={id} driver={driver} ready={!needsTarget} onDeployed={refresh} />
+        <div><h1>{project.name}</h1><p className="muted">{project.repo.fullName}, branch {project.repo.branch}</p>
+          {url && <p><a href={url} target="_blank" rel="noreferrer">Open the live app</a></p>}</div>
+        <DeployControls projectId={id} driver={driver} scenarios={scenarios} ready={!needsTarget} onDeployed={refresh} />
       </header>
       <ErrorNote error={error ?? history.error} />
       {needsTarget && <p className="warn-note">This project has no AWS target yet. Add it under Settings to start deploying.</p>}

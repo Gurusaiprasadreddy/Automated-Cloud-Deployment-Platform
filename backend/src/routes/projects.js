@@ -47,6 +47,9 @@ const projectSchema = (defaults) => z.strictObject({
     branch: z.string().trim().min(1).max(200).default('main'),
   }),
   containerPort: int(1, 65535).default(3000),
+  appPath: z.string().trim().max(200)
+    .regex(/^(\.|[\w][\w.-]*(\/[\w][\w.-]*)*)$/, 'Use a folder inside the repository, such as sample-app, or a dot for the top folder')
+    .default('.'),
   health: z.strictObject({
     path: z.string().trim().max(200).regex(/^\/\S*$/, 'Must start with / and contain no spaces').default(defaults.path),
     intervalSeconds: int(1, 60).default(defaults.intervalSeconds),
@@ -100,7 +103,7 @@ export function projectRoutes({ config, engine }) {
     const projects = await Project.find({ owner: req.user._id }).sort({ name: 1 });
     const ids = projects.map((p) => p._id);
     const [stats, latest] = await Promise.all([
-      deploymentStats(ids),
+      deploymentStats(ids, driver),
       Promise.all(ids.map((id) => Deployment.findOne({ project: id }).sort({ version: -1 }))),
     ]);
     res.json({ projects: projects.map((p, i) => ({ ...present(p), latest: latest[i] })), stats });
@@ -123,8 +126,10 @@ export function projectRoutes({ config, engine }) {
     res.json({
       project: present(project),
       webhook: webhook(project),
-      stats: await deploymentStats([project._id]),
+      stats: await deploymentStats([project._id], driver),
       driver,
+      scenarios: Boolean(engine.driver.supportsScenarios),
+      url: project.live?.driver === driver ? await engine.driver.url?.(project) ?? null : null,
     });
   });
 
@@ -153,6 +158,7 @@ export function projectRoutes({ config, engine }) {
     if (await Deployment.exists({ project: project._id, status: { $nin: TERMINAL } })) {
       throw new HttpError(409, 'Wait for the running and queued deployments to finish first');
     }
+    await engine.driver.destroy?.(project);
     const ids = await Deployment.distinct('_id', { project: project._id });
     await Build.deleteMany({ project: project._id });
     await DeploymentLog.deleteMany({ deployment: { $in: ids } });
@@ -184,7 +190,7 @@ export function projectRoutes({ config, engine }) {
     const deployment = await engine.enqueue(project._id, {
       trigger: 'manual',
       triggeredBy: req.user.name,
-      ...(driver === 'simulated' && { scenario }),
+      ...(engine.driver.supportsScenarios && { scenario }),
     });
     res.status(202).json({ deployment });
   });

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ErrorNote, Field } from './ui.jsx';
 
-export const blankProject = (health) => ({ name: '', repo: { fullName: '', branch: 'main' }, containerPort: 3000, health });
+export const blankProject = (health) => ({ name: '', repo: { fullName: '', branch: 'main' }, containerPort: 3000, appPath: '.', health });
 
 const HEALTH_NUMBERS = [
   ['intervalSeconds', 'Seconds between checks', 60],
@@ -11,11 +11,12 @@ const HEALTH_NUMBERS = [
   ['bakeSeconds', 'Seconds to watch after going live', 1800],
 ];
 
-export function ProjectForm({ project, submitLabel, onSubmit, pending, error, children }) {
+export function ProjectForm({ project, driver, submitLabel, onSubmit, pending, error, children }) {
   const [form, setForm] = useState(() => ({
     name: project.name,
     repo: { ...project.repo },
     containerPort: project.containerPort,
+    appPath: project.appPath ?? '.',
     health: { ...project.health },
   }));
   const bind = (group, key) => ({
@@ -41,6 +42,9 @@ export function ProjectForm({ project, submitLabel, onSubmit, pending, error, ch
         <Field label="Container port" type="number" required min={1} max={65535} {...bind(null, 'containerPort')} />
         <Field label="Health check path" required hint="Must return 200 when the app is ready" {...bind('health', 'path')} />
       </div>
+      {driver === 'docker' && (
+        <Field label="App folder" required maxLength={200} hint="The folder in the repository that has the Dockerfile. A dot means the top folder." {...bind(null, 'appPath')} />
+      )}
       <details>
         <summary>Health check and rollback rules</summary>
         <div className="columns">

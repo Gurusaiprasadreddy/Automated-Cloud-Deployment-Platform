@@ -2,7 +2,7 @@
 
 DeployHub deploys applications from GitHub using blue-green releases. It checks each new version before and after it receives traffic, and returns to the previous version when a check fails.
 
-**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator** by default. The AWS driver and the Terraform code are written and tested offline, but have not run on a real AWS account. See the [roadmap](docs/SPEC.md#9-roadmap).
+**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator** by default, or for real in [Docker on your computer](docs/LOCAL-DOCKER.md), which is free. The AWS driver and the Terraform code are written and tested offline, but have not run on a real AWS account. See the [roadmap](docs/SPEC.md#9-roadmap).
 
 ## Run it
 
@@ -14,13 +14,14 @@ npm run setup -w backend   # creates backend/.env with random secrets
 npm run dev                # API on :4000, dashboard on http://localhost:5173
 ```
 
-Create an account and a project, then press **Deploy**. The **Simulate** menu makes a release fail its build, fail its health checks, or crash after going live. Make one healthy release first, so there is a version to roll back to.
+Create an account and a project, then press **Deploy**. The **Scenario** menu makes a release fail its build, fail its health checks, or crash after going live. Make one healthy release first, so there is a version to roll back to.
 
 ## Test it
 
 ```powershell
 npm test        # needs MongoDB; uses temporary databases and removes them
 npm run build
+npm run test:docker   # optional: real releases to local containers; needs Docker
 ```
 
 Set `TEST_MONGODB_URI` to test against another MongoDB server.
@@ -28,6 +29,10 @@ Set `TEST_MONGODB_URI` to test against another MongoDB server.
 ## Receive real GitHub pushes
 
 GitHub must be able to reach the API. Start a tunnel to port 4000, set `PUBLIC_URL` in `backend/.env` to the tunnel's address and restart. The project's **Settings** tab shows the webhook values to enter on GitHub. A push then starts a deployment.
+
+## Release to Docker on your computer
+
+Real builds, containers, traffic switching and downtime measurements, without a cloud account. See [docs/LOCAL-DOCKER.md](docs/LOCAL-DOCKER.md).
 
 ## Release to AWS
 

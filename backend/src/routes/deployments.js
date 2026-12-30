@@ -35,7 +35,7 @@ export function deploymentRoutes({ engine }) {
       sourceVersion: deployment.version,
       imageUri: deployment.imageUri,
       commit: deployment.commit,
-      ...(engine.driver.name === 'simulated' && { scenario: 'healthy' }),
+      ...(engine.driver.supportsScenarios && { scenario: 'healthy' }),
     });
     res.status(202).json({ deployment: created });
   });

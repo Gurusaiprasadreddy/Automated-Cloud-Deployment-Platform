@@ -127,7 +127,7 @@ test('deploy, stream events, redeploy, history, stats and delete', async () => {
   assert.equal(stats.finished, 3);
   assert.equal(stats.succeeded, 2);
   assert.equal(stats.rolledBack, 1);
-  assert.equal(stats.simulated, 3);
+  assert.equal(stats.driver, 'simulated');
   assert.equal(stats.successRate, 2 / 3);
   assert.ok(stats.avgDurationMs > 0);
 
@@ -170,6 +170,15 @@ test('GitHub webhook: signature, filtering, idempotency and secret rotation', as
   const rotated = (await alice('POST', `/api/projects/${project._id}/webhook-secret`)).body.webhook.secret;
   assert.equal((await send(push, { delivery: 'd-2' })).status, 401);
   assert.equal((await send(push, { delivery: 'd-2', secret: rotated })).status, 202);
+});
+
+test('the app folder must stay inside the repository', async () => {
+  assert.equal((await newProject()).project.appPath, '.');
+  assert.equal((await newProject(alice, { appPath: 'services/web-app' })).project.appPath, 'services/web-app');
+  for (const appPath of ['..', '../x', 'a/../b', '/etc', 'C:/x', 'a\\b', '--help', 'a//b', 'a/']) {
+    const res = await alice('POST', '/api/projects', { name: `p${++count}`, repo: { fullName: 'acme/shop' }, appPath });
+    assert.equal(res.status, 400, appPath);
+  }
 });
 
 test('auth endpoints are rate limited', async () => {

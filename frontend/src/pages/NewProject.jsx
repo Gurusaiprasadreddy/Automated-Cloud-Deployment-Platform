@@ -29,7 +29,7 @@ export function NewProject() {
       <h1>New project</h1>
       <div className="panel">
         <ErrorNote error={meta.error} />
-        {meta.data && <ProjectForm project={blankProject(meta.data.healthDefaults)} submitLabel="Create project" onSubmit={run} pending={pending} error={error}>
+        {meta.data && <ProjectForm driver={meta.data.driver} project={blankProject(meta.data.healthDefaults)} submitLabel="Create project" onSubmit={run} pending={pending} error={error}>
           <Link className="button" to="/">Cancel</Link>
         </ProjectForm>}
       </div>

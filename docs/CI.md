@@ -5,6 +5,7 @@
 | Stage | Job | What it does | Needs AWS |
 |---|---|---|---|
 | 1 | Test DeployHub | Backend tests with MongoDB, dashboard build | No |
+| 1 | Test local Docker releases | Releases, failures and rollbacks with real containers ([details](LOCAL-DOCKER.md)) | No |
 | 1 | Build and verify image | Sample app tests, Docker build, checks on the running container | No |
 | 1 | Check Terraform | Format, validation and offline tests of the foundation, dev and prod | No |
 | 1 | Scan Terraform | Security scan with every resource switched on | No |

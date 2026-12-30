@@ -59,7 +59,7 @@ export function webhookRoutes({ config, engine }) {
         triggeredBy: payload.pusher?.name,
         commit: { sha: commit.id, message: commit.message?.split('\n')[0].slice(0, 200), author: commit.author?.name },
         deliveryId,
-        ...(engine.driver.name === 'simulated' && { scenario: 'healthy' }),
+        ...(engine.driver.supportsScenarios && { scenario: 'healthy' }),
       });
       res.status(202).json({ deploymentId: deployment._id });
     } catch (err) {
