@@ -62,6 +62,17 @@ variable "max_tasks" {
   default     = 3
 }
 
+variable "target_cpu_percent" {
+  description = "Average CPU use that automatic scaling aims for. Lower it to show scaling with little traffic."
+  type        = number
+  default     = 50
+
+  validation {
+    condition     = var.target_cpu_percent >= 5 && var.target_cpu_percent <= 90
+    error_message = "Use a value from 5 to 90."
+  }
+}
+
 variable "existing_execution_role_arn" {
   description = "Existing role for starting tasks, for accounts that forbid creating roles, such as AWS Academy."
   type        = string

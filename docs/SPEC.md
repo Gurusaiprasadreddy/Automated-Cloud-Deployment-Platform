@@ -150,7 +150,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 
 **Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. The load balancer, the services and the NAT gateway are switched off by default. A `foundation` stack keeps the registry, CI role, state bucket and budget alert; `dev` and `prod` are separate environments. See [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
 
-**Scaling.** AWS Application Auto Scaling keeps the average CPU use near 50%, with 1 to 3 tasks by default. Terraform creates the rules for both slots, and DeployHub turns them on for the slot with traffic only. The idle slot gets a minimum of 0, because AWS moves the task count into the allowed range at every change, which would otherwise start the old version again. DeployHub starts each new version with as many tasks as the running one. Tested against a fake AWS; not yet tried on real AWS.
+**Scaling.** AWS Application Auto Scaling keeps the average CPU use near 50%, with 1 to 3 tasks by default. Terraform creates the rules for both slots, and DeployHub turns them on for the slot with traffic only. The idle slot gets a minimum of 0, because AWS moves the task count into the allowed range at every change, which would otherwise start the old version again. DeployHub starts each new version with as many tasks as the running one. On AWS, the rules followed the traffic during releases; [adding a task under load](CI.md#high-traffic-test) is still to be shown.
 
 ## 8. Security
 

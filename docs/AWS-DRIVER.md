@@ -24,6 +24,8 @@ During the last two of these, AWS counted 12,579 visitor requests and no server 
 
 All 645 failures, out of 25,159 requests, fall in the 46 seconds after the crash. About 36 seconds went on confirming the crash, 0.5 on the rollback itself, and 10 until visitors were served again. Each kind ran once, so these are examples, not averages. Data: [aws-rollback-2027-01-01.csv](results/aws-rollback-2027-01-01.csv).
 
+**Later that day, with faster checks,** a normal, a crashing and a repaired version were released during a 20-minute visitor test. The crash was confirmed after 6 seconds instead of 36, and the longest outage fell from 46 to 20 seconds: 279 of 16,773 requests failed. Most of what remains is the time AWS takes to move the traffic back. The normal releases took 3 min 24 s and 3 min 29 s without a failed request. This too is one run of each. Data: [aws-step4-2027-01-01.csv](results/aws-step4-2027-01-01.csv).
+
 ## What happens in a release
 
 | Phase | On AWS |
@@ -94,8 +96,8 @@ A crash needs visitors: open the app's address, or start the **Visitor test** wo
 - **Repeat step 3** whenever Terraform has recreated the load balancer or services, because their identifiers change.
 - **Registration closes** in this mode once one account exists, since every account could release to AWS.
 - **After the release**, DeployHub keeps watching, shows CloudWatch charts and logs, and sends alerts by email. See [MONITORING.md](MONITORING.md).
-- **Watch period.** The load balancer checks every 5 seconds and needs two failures to call a task unhealthy. When no task of the new version works, DeployHub rolls back at once; otherwise it waits for the number of failures in the project's settings. A watch shorter than about 30 seconds can miss a crash. New projects use 120, and check every 5 seconds. These times are newer than the rollback results above, and not yet measured on AWS.
-- **Automatic scaling.** With `max_tasks` above 1, AWS adds tasks to the slot with traffic when its CPU use passes 50%, and removes them later. The idle slot never scales. A new version starts with as many tasks as the live one had at that moment. Projects connected before scaling existed need step 3 again. Not yet tried on AWS.
+- **Watch period.** The load balancer checks every 5 seconds and needs two failures to call a task unhealthy. When no task of the new version works, DeployHub rolls back at once; otherwise it waits for the number of failures in the project's settings. A watch shorter than about 30 seconds can miss a crash. New projects use 120, and check every 5 seconds.
+- **Automatic scaling.** With `max_tasks` above 1, AWS adds tasks to the slot with traffic when its CPU use passes 50%, and removes them later. The idle slot never scales. A new version starts with as many tasks as the live one had at that moment. Projects connected before scaling existed need step 3 again. On AWS, the rules followed the traffic through two releases and a rollback, and the idle slot stayed empty. Adding a task under load has not been seen yet: 300 requests a second used only 15% of one task's CPU.
 - **Simulated history is kept** and labelled. Simulated versions cannot be deployed to AWS.
 - **If DeployHub loses its connection** during a health check or rollback, it keeps trying until AWS answers. Meanwhile visitors keep the version they had, and both versions may be running and billed.
 - **Stopping DeployHub** during a release is safe: the release is rolled back at the next start. Until then, both versions may be running and billed.

@@ -163,11 +163,17 @@ run "app_release_settings" {
     listener_arn          = "arn:aws:elasticloadbalancing:ap-south-1:123456789012:listener/app/deployhub/1111111111111111/2222222222222222"
     initial_image_tag     = "abc123"
     max_tasks             = 3
+    target_cpu_percent    = 25
   }
 
   assert {
     condition     = aws_appautoscaling_target.slot["blue"].min_capacity == 1 && !aws_appautoscaling_target.slot["blue"].suspended_state[0].dynamic_scaling_out_suspended && aws_appautoscaling_target.slot["blue"].resource_id == "service/deployhub/sample-app-test-blue"
     error_message = "The first release must be able to scale."
+  }
+
+  assert {
+    condition     = alltrue([for p in aws_appautoscaling_policy.cpu : p.target_tracking_scaling_policy_configuration[0].target_value == 25])
+    error_message = "Both slots must aim for the chosen CPU use."
   }
 
   assert {

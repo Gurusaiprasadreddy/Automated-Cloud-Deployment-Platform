@@ -48,4 +48,7 @@ test('the visitor test separates a slow switch from a second release', () => {
     answer(400_000, 'a'), answer(401_000, 'a'), // released again
   ]);
   assert.deepEqual(versions.map((v) => [v.commit, v.oldAnsweredForMs]), [['a', 0], ['b', 28_000], ['a', 0]]);
+
+  const crashed = summarise([answer(0, 'a'), answer(100_000, 'b'), answer(100_500, 'a'), answer(101_000, 'b'), answer(130_000, 'b'), answer(150_000, 'a'), answer(151_000, 'a')]);
+  assert.deepEqual(crashed.versions.map((v) => [v.commit, v.from, v.oldAnsweredForMs]), [['a', 0, 0], ['b', 100_000, 500], ['a', 150_000, 0]], 'a quick rollback');
 });

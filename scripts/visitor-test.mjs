@@ -72,11 +72,12 @@ export function summarise(samples) {
   // One entry each time visitors start to get another version.
   const answers = samples.filter((s) => s.commit);
   const versions = [];
-  for (const s of answers) {
-    if (versions.at(-1)?.commit === s.commit) continue;
-    // A version seen shortly before is the old one still answering during a switch, not a new release.
-    const previous = versions.at(-2);
-    if (previous?.commit === s.commit && s.at - versions.at(-1).from < 60_000) {
+  for (const [i, s] of answers.entries()) {
+    const current = versions.at(-1);
+    if (current?.commit === s.commit) continue;
+    // During a switch the old version still answers for a while, and then the new one again. After a rollback the new one does not return.
+    const returns = () => answers.slice(i + 1).some((a) => a.commit === current.commit && a.at - s.at < 60_000);
+    if (versions.at(-2)?.commit === s.commit && s.at - current.from < 60_000 && returns()) {
       versions.at(-1).oldAnsweredForMs = s.at - versions.at(-1).from;
       continue;
     }

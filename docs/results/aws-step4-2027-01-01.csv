@@ -1,0 +1,6 @@
+test,commit,start_utc,status,total_ms,rollback_ms,requests_sent,requests_failed,longest_outage_s,peak_cpu_percent,tasks
+release normal,fb14ccc,2027-01-01T19:20:31Z,succeeded,204056,,,0,0,,1
+release crash,b1391f1,2027-01-01T19:25:52Z,rolled_back,127073,1399,,279,20.2,,1
+release repaired,d80381d,2027-01-01T19:29:54Z,succeeded,208507,,,0,0,,1
+visitor test over all three releases,,2027-01-01T19:20:08Z,,,,16773,279,20.2,,
+high traffic 300 requests/s,d80381d,2027-01-01T19:54:06Z,,,,201600,0,0,15,1

@@ -50,6 +50,7 @@ module "sample_app" {
   repository_arn              = data.aws_ecr_repository.sample.arn
   initial_image_tag           = var.initial_image_tag
   max_tasks                   = var.max_tasks
+  target_cpu_percent          = var.target_cpu_percent
   log_retention_days          = var.log_retention_days
   existing_execution_role_arn = var.existing_execution_role_arn
 }

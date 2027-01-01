@@ -27,11 +27,11 @@ Failed requests do not fail the run, because they are the result. The address mu
 
 ## High-traffic test
 
-`.github/workflows/load-test.yml` shows automatic scaling. Start it by hand like the visitor test, with the same address. It sends a tenth of the chosen rate for one minute, half for two minutes, the full rate for the minutes chosen, and a tenth again. The defaults take 14 minutes and reach 300 requests a second.
+`.github/workflows/load-test.yml` shows automatic scaling. Start it by hand like the visitor test, with the same address. It sends a tenth of the chosen rate for one minute, half for two minutes, the full rate for the minutes chosen, and a tenth again. The defaults take 14 minutes and reach 500 requests a second. At higher rates the test itself dropped requests when tried on a laptop.
 
 The run summary shows the response time and failures of every minute. The number of tasks is in DeployHub's **Healthy tasks** chart. AWS needs a few minutes of high CPU use before it adds a task, and about 15 quiet minutes before it removes one.
 
-One task has a quarter of a CPU. On a laptop with the same limit, 300 requests a second used about 87% of it, and 600 were too many. AWS's processors may differ.
+The first run on AWS sent 300 requests a second to one task. None of 201,600 failed, and the CPU stayed near 15%, so nothing was scaled. To show scaling with this test, set `target_cpu_percent` to 15 in the environment's Terraform settings; the normal value is 50. "Not sent, too many waiting" in the summary means the test itself reached its limit.
 
 ## Sample application
 

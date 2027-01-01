@@ -15,5 +15,6 @@ module "platform" {
   ecr_repository              = var.ecr_repository
   initial_image_tag           = var.initial_image_tag
   max_tasks                   = var.max_tasks
+  target_cpu_percent          = var.target_cpu_percent
   existing_execution_role_arn = var.existing_execution_role_arn
 }

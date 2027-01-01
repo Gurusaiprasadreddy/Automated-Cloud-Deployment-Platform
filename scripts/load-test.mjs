@@ -1,5 +1,5 @@
 // Raises the request rate in steps and reports how the deployed sample app copes. See docs/CI.md.
-//   TARGET_URL=http://... RATE=300 MINUTES=15 node scripts/load-test.mjs
+//   TARGET_URL=http://... RATE=500 MINUTES=10 node scripts/load-test.mjs
 import { appendFileSync } from 'node:fs';
 import { Agent, get } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -88,7 +88,7 @@ async function main() {
   const url = targetUrl(process.env.TARGET_URL);
   const rate = Number(process.env.RATE);
   const minutes = Number(process.env.MINUTES);
-  if (!(Number.isInteger(rate) && rate >= 10 && rate <= 1000)) throw new Error('Choose between 10 and 1000 requests a second');
+  if (!(Number.isInteger(rate) && rate >= 10 && rate <= 500)) throw new Error('Choose between 10 and 500 requests a second');
   if (!(Number.isInteger(minutes) && minutes >= 1 && minutes <= 20)) throw new Error('Choose between 1 and 20 whole minutes');
   const first = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) }).catch((err) => ({ status: err.cause?.code ?? err.name }));
   if (first.status !== 200) throw new Error(`The app does not answer (${first.status}). Is it switched on?`);

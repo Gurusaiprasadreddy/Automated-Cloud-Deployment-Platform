@@ -9,9 +9,9 @@ on:
         required: true
         type: string
       rate:
-        description: Requests a second at full load, from 10 to 1000
+        description: Requests a second at full load, from 10 to 500
         required: true
-        default: 300
+        default: 500
         type: number
       minutes:
         description: Minutes at full load, from 1 to 20. Four more are added for the other steps
