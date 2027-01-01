@@ -6,4 +6,4 @@
  *   'unhealthy'  the health check fails: visitors must never get this version
  *   'crash'      works at first, and exits 30 seconds after the first visitor arrives
  */
-export const FAULT = 'crash';
+export const FAULT = 'none';
