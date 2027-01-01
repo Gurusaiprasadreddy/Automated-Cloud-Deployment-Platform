@@ -21,7 +21,7 @@ const error = (name, message = name) => Object.assign(new Error(message), { name
 
 export class FakeAws {
   calls = [];
-  images = new Map(); // tag -> behaviour: 'healthy' | 'unhealthy' | 'crash' | 'no-start'
+  images = new Map(); // tag -> behaviour: 'healthy' | 'unhealthy' | 'crash' | 'exit' | 'no-start'
   weights = { blue: 100, green: 0 };
   services = { blue: { desired: 0, revision: 1 }, green: { desired: 0, revision: 1 } };
   revisions = [this.#definition('none')];
@@ -57,7 +57,7 @@ export class FakeAws {
   #slotOf = (names, value) => Object.keys(names).find((slot) => names[slot] === value);
   healthy(slot) {
     const behaviour = this.images.get(this.image(slot));
-    return behaviour === 'healthy' || (behaviour === 'crash' && !this.weights[slot]);
+    return behaviour === 'healthy' || (['crash', 'exit'].includes(behaviour) && !this.weights[slot]);
   }
 
   async #handle(name, input) {
@@ -118,7 +118,8 @@ export class FakeAws {
         const slot = this.#slotOf(target.target_group_arns, input.TargetGroupArn);
         const TargetHealth = this.healthy(slot) ? { State: 'healthy' } : { State: 'unhealthy', Description: 'Health checks failed with these codes: [503]' };
         return { TargetHealthDescriptions: [
-          ...Array.from({ length: this.services[slot].desired }, (_, i) => ({ TargetHealth: i < this.failing ? { State: 'unhealthy' } : TargetHealth })),
+          // A task that exited is deregistered, and its replacement is not checked yet.
+          ...Array.from({ length: this.images.get(this.image(slot)) === 'exit' && this.weights[slot] ? 0 : this.services[slot].desired }, (_, i) => ({ TargetHealth: i < this.failing ? { State: 'unhealthy' } : TargetHealth })),
           ...Array.from({ length: this.services[slot].old?.running ?? 0 }, () => ({ TargetHealth: { State: 'healthy' } })),
           { TargetHealth: { State: 'draining' } }, // leftovers must be ignored
         ] };

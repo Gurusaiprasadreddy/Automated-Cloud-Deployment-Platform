@@ -69,6 +69,16 @@ A GitHub webhook is optional. With it, a release appears while GitHub is still b
 
 To release without a push, press **Deploy newest image**.
 
+## Demonstrate a rollback
+
+The sample app can break on purpose, and only on AWS, so the broken version passes every check on GitHub.
+
+1. In `sample-app/src/fault.js`, set `FAULT` to `'unhealthy'` or `'crash'`, commit and push.
+2. Watch the release in DeployHub. An unhealthy version never receives visitors. A crashing version goes live, exits 30 seconds after its first visitor, and is replaced by the previous version.
+3. Set `FAULT` back to `'none'` and push again.
+
+A crash needs visitors: open the app's address, or start the **Visitor test** workflow, which also measures what visitors notice.
+
 ## Good to know
 
 - **Repeat step 3** whenever Terraform has recreated the load balancer or services, because their identifiers change.

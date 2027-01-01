@@ -82,12 +82,21 @@ export function summarise(samples) {
     }
     versions.push({ commit: s.commit, from: s.at, oldAnsweredForMs: 0 });
   }
-  return { groups, versions };
+
+  // Failures less than five seconds apart belong to one outage. Shows which release caused which failures.
+  const outages = [];
+  for (const s of samples) {
+    if (s.ok || s.kind === 'control') continue;
+    const last = outages.at(-1);
+    if (last && s.at - last.to < 5000) Object.assign(last, { to: s.at, failed: last.failed + 1 });
+    else outages.push({ from: s.at, to: s.at, failed: 1 });
+  }
+  return { groups, versions, outages };
 }
 
 const time = (ms) => new Date(ms).toISOString().slice(11, 23);
 
-export function report({ groups, versions }) {
+export function report({ groups, versions, outages }) {
   const row = (name, g) => `| ${name} | ${g.requests} | ${g.failed} | ${(g.longestOutageMs / 1000).toFixed(1)} s | ${g.medianMs ?? '-'} ms | ${g.p95Ms ?? '-'} ms | ${Object.entries(g.reasons).map(([r, n]) => `${r} x${n}`).join(', ') || '-'} |`;
   return [
     '## Visitor test', '',
@@ -96,6 +105,8 @@ export function report({ groups, versions }) {
     ...(groups.control.failed ? ['**The control site failed too.** Some failures may come from the network of this test, not from the app.', ''] : []),
     '| Version | First answer (UTC) | Old version still answered for |', '|---|---|---|',
     ...versions.map((v, i) => `| \`${v.commit}\` | ${time(v.from)} | ${i ? `${(v.oldAnsweredForMs / 1000).toFixed(1)} s` : '-'} |`), '',
+    ...(outages.length ? ['| Failures from (UTC) | To | Failed requests |', '|---|---|---|',
+      ...outages.slice(0, 30).map((o) => `| ${time(o.from)} | ${time(o.to)} | ${o.failed} |`), ''] : []),
   ].join('\n');
 }
 
@@ -109,6 +120,8 @@ async function main() {
   console.log(`Sending requests for ${minutes} minutes. Start the releases now.`);
   const samples = await visit(url, { durationMs: minutes * 60_000 });
   const text = report(summarise(samples));
+  // Also as a note on the run page, which can be read without signing in.
+  if (process.env.GITHUB_ACTIONS) console.log(`::notice title=Visitor test::${text.replaceAll('%', '%25').replaceAll('\n', '%0A')}`);
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   writeFileSync('visitor-test.csv', ['time,kind,ok,status,ms,commit,error',

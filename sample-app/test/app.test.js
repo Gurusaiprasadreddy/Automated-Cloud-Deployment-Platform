@@ -60,6 +60,24 @@ test('unknown paths return a JSON 404', async () => {
   assert.equal(missing.headers.get('x-powered-by'), null);
 });
 
+test('faults act on AWS only, and never by surprise', async (t) => {
+  const onAws = { ECS_CONTAINER_METADATA_URI_V4: 'http://169.254.170.2/v4/x' };
+  assert.equal(loadConfig({}, 'crash').fault, 'none', 'CI and local runs are not affected');
+  assert.equal(loadConfig(onAws, 'crash').fault, 'crash');
+  assert.equal(loadConfig(onAws, 'none').fault, 'none');
+  assert.throws(() => loadConfig(onAws, 'typo'), /FAULT/);
+
+  let visitors = 0;
+  const broken = createApp({ config: loadConfig(onAws, 'unhealthy'), logger, state, onVisitor: () => { visitors++; } }).listen(0, '127.0.0.1');
+  t.after(() => { broken.closeAllConnections(); broken.close(); });
+  await once(broken, 'listening');
+  const url = `http://127.0.0.1:${broken.address().port}`;
+  assert.equal((await fetch(`${url}/health`)).status, 503);
+  assert.equal(visitors, 0, 'health checks are not visitors');
+  assert.equal((await fetch(`${url}/api/version`)).status, 200);
+  assert.equal(visitors, 1);
+});
+
 test('configuration has defaults and rejects bad values', () => {
   const defaults = loadConfig({});
   assert.equal(defaults.port, 3000);

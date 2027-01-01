@@ -35,6 +35,9 @@ test('the visitor test counts failures exactly and notices the switch', async (t
   assert.ok(fresh.failed > 2 && fresh.longestOutageMs >= 120 && fresh.longestOutageMs < 400, `outage ${fresh.longestOutageMs}`);
   assert.equal(control.failed, 0);
   assert.deepEqual(result.versions.map((v) => v.commit), ['aaaaaaa', 'bbbbbbb']);
+  assert.equal(result.outages.length, 1);
+  assert.equal(result.outages[0].failed, sent.failed);
+  assert.match(report(result), /\| Failures from/);
   assert.match(report(result), /\| New visitors \| \d+ \| \d+ \|/);
 });
 

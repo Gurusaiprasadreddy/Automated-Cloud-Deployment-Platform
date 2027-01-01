@@ -84,6 +84,16 @@ test('a version that breaks under traffic is rolled back', async () => {
   assert.ok(aws.calls.lastIndexOf('ModifyRule') < aws.calls.lastIndexOf('UpdateService'));
 });
 
+test('a version whose tasks exit under traffic is rolled back', async () => {
+  const { aws, deploy } = await setup();
+  await deploy(sha(1), 'healthy');
+  const bad = await deploy(sha(2), 'exit');
+  assert.equal(bad.status, 'rolled_back');
+  assert.equal(bad.failure.stage, 'baking');
+  assert.equal(aws.traffic(), 'blue');
+  assert.ok((await messages(bad)).some((m) => m.includes('no tasks are registered')));
+});
+
 test('tasks that cannot start are reported with the reason from ECS', async () => {
   const { aws, deploy } = await setup();
   await deploy(sha(1), 'healthy');

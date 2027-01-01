@@ -2,6 +2,8 @@ import pino from 'pino';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 
+const CRASH_AFTER_MS = 30_000;
+
 let config;
 try {
   config = loadConfig();
@@ -17,8 +19,19 @@ const logger = pino({
   formatters: { level: (label) => ({ level: label }) },
 });
 const state = { ready: true };
+if (config.fault !== 'none') logger.warn({ fault: config.fault }, 'this version is broken on purpose');
 
-const server = createApp({ config, logger, state }).listen(config.port, (err) => {
+let crashing = false;
+function onVisitor() {
+  if (config.fault !== 'crash' || crashing) return;
+  crashing = true;
+  setTimeout(() => {
+    logger.fatal('crashing on purpose');
+    process.exit(1);
+  }, CRASH_AFTER_MS);
+}
+
+const server = createApp({ config, logger, state, onVisitor }).listen(config.port, (err) => {
   if (err) {
     logger.fatal({ err }, 'could not start');
     process.exit(1);

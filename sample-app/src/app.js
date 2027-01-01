@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 
-/** `state.ready` is false while the process shuts down. */
-export function createApp({ config, logger, state }) {
+/** `state.ready` is false while the process shuts down. `onVisitor` is called for every request except health checks. */
+export function createApp({ config, logger, state, onVisitor = () => {} }) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -10,6 +10,7 @@ export function createApp({ config, logger, state }) {
     const started = performance.now();
     const requestId = randomUUID();
     const path = req.path;
+    if (path !== '/health') onVisitor();
     res.set('X-Request-Id', requestId);
     res.on('finish', () => {
       // Health checks run every few seconds, so they are only logged when they fail or at debug level.
@@ -25,6 +26,7 @@ export function createApp({ config, logger, state }) {
 
   app.get('/health', (req, res) => {
     res.set('Cache-Control', 'no-store');
+    if (config.fault === 'unhealthy') return res.status(503).json({ status: 'broken on purpose' });
     if (!state.ready) return res.status(503).json({ status: 'shutting down' });
     res.json({ status: 'ok', uptimeSeconds: Math.round(process.uptime()) });
   });
