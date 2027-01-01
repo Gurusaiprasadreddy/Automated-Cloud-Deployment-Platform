@@ -1,0 +1,43 @@
+name: Visitor test
+
+# Sends steady requests to the deployed sample app from outside, while DeployHub releases. Started by hand only.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Address of the app (the "url" output of Terraform)
+        required: true
+        type: string
+      minutes:
+        description: How long to test, from 1 to 30 minutes
+        required: true
+        default: 12
+        type: number
+
+permissions:
+  contents: read
+
+concurrency: visitor-test
+
+jobs:
+  visit:
+    name: Measure what visitors see
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Send requests
+        env:
+          TARGET_URL: ${{ inputs.url }}
+          MINUTES: ${{ inputs.minutes }}
+        run: node scripts/visitor-test.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visitor-test
+          path: visitor-test.csv
+          retention-days: 30
