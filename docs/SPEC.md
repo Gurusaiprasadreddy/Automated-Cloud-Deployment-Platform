@@ -38,7 +38,7 @@ flowchart LR
 | Deployment engine | Order of release steps, health decisions, rollback, restart recovery | Built |
 | Simulated driver | Stands in for AWS in development and tests | Built |
 | Docker driver | Real releases to containers on one computer, for demonstrations without a cloud ([guide](LOCAL-DOCKER.md)) | Built and measured |
-| AWS driver | Same interface, using ECS, Elastic Load Balancing and ECR ([guide](AWS-DRIVER.md)) | Built and tested against a fake AWS; [two clean releases](AWS-DRIVER.md) on real AWS; rollback not yet tried there |
+| AWS driver | Same interface, using ECS, Elastic Load Balancing and ECR ([guide](AWS-DRIVER.md)) | Built and tested against a fake AWS; [releases and rollbacks](AWS-DRIVER.md) also measured on real AWS |
 | Live watcher | Checks live versions, replaces broken ones, raises alerts ([guide](MONITORING.md)) | Built; measured on local Docker |
 | Monitoring | Charts, app output and alerts, from Docker or CloudWatch | Built; the CloudWatch and SNS parts have not run on real AWS |
 | Build workflow | Test, build, verify, push to ECR ([details](CI.md)) | Built; every push to `main` publishes an image |
@@ -176,8 +176,8 @@ Signing out clears the cookie but does not revoke a copied token before it expir
 | 3. Build pipeline | Sample application, image, workflow | A push produces a verified image; ECR push is ready to switch on | Built |
 | 4. Infrastructure | Terraform stacks | `apply` and `destroy` both run cleanly; a push publishes to ECR | Applied; a push publishes to ECR. A full destroy and rebuild is open |
 | 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | Releases work on AWS; starting them from a push is tested offline |
-| 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | Built and measured on local Docker; AWS part open |
-| 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | Built; email open; CloudWatch charts and logs were read once from real AWS |
+| 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | Measured on local Docker; on AWS, [each failure was rolled back once](AWS-DRIVER.md). 10 runs of each are open |
+| 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | Built; on AWS, charts and logs were read and both rollback alerts arrived by email |
 | 8. Evaluation | Measured results | Every row in section 10 has data | Local Docker results done, except rebuilding the infrastructure and scaling; AWS results open |
 
 ## 10. Evaluation plan

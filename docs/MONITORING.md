@@ -4,9 +4,9 @@ DeployHub keeps checking a version after its release. If the version stops worki
 
 | | Local Docker | AWS |
 |---|---|---|
-| State | Tested and measured with real containers | Tested against a fake AWS; not yet tried on real AWS |
+| State | Tested and measured with real containers | Charts, app output and alerts worked on real AWS. Self-repair after a finished release was tested only against a fake AWS |
 | Health check | HTTP request to the container | Target health from the load balancer |
-| Charts | Response time, processor and memory, every 10 seconds | Requests, server errors, response time, processor and memory from CloudWatch, one value a minute |
+| Charts | Response time, processor and memory, every 10 seconds | Requests, server errors, response time, processor and memory from CloudWatch, one value a minute. Errors made by the load balancer itself, as during a crash, are not counted yet |
 | App output | `docker logs` | CloudWatch Logs |
 | Alerts | On the dashboard | On the dashboard, and by email through Amazon SNS |
 

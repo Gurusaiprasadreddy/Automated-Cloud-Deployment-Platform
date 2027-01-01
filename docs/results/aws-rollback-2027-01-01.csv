@@ -1,0 +1,4 @@
+release,commit,start_utc,status,switched,total_ms,rollback_ms,failed_new_visitors,failed_open_connections,longest_outage_s
+unhealthy,ae459ed,2027-01-01T18:22:33Z,rolled_back,no,120780,672,0,0,0
+crash,0f3f7e0,2027-01-01T18:26:35Z,rolled_back,yes,165578,531,461,184,46.2
+repaired,b4c6e9d,2027-01-01T18:31:36Z,succeeded,yes,200953,,0,0,0

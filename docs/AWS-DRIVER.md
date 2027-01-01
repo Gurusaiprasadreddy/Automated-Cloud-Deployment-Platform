@@ -2,7 +2,7 @@
 
 With `DEPLOY_DRIVER=aws`, DeployHub releases to the ECS services created by Terraform. The driver is tested against an in-memory fake of AWS.
 
-**Three releases have run on a real AWS account, all on 1 January 2027:**
+**The first three releases on a real AWS account, all on 1 January 2027:**
 
 | Release | Result | Total time | Both versions answering |
 |---|---|---|---|
@@ -12,7 +12,17 @@ With `DEPLOY_DRIVER=aws`, DeployHub releases to the ECS services created by Terr
 
 The first attempt exposed two faults, which were fixed before the other two: a lost connection counted as a broken release, and ECS started the slot's old version next to the new one. The second fix is confirmed on AWS. The first is covered by tests only, because the connection held.
 
-During the last two releases, AWS counted 12,579 visitor requests and no server errors. It cannot count requests that never arrived, and two releases are too few for a claim about downtime. Traffic follows about 14 seconds after the load balancer rule changes; until then visitors get the old version. Rollback has not been tried on AWS.
+During the last two of these, AWS counted 12,579 visitor requests and no server errors. It cannot count requests that never arrived, and two releases are too few for a claim about downtime. Traffic follows about 14 seconds after the load balancer rule changes; until then visitors get the old version.
+
+**Rollback was tested the same day**, by pushing two broken versions and a repaired one. GitHub's computers sent requests for 30 minutes meanwhile:
+
+| Pushed version | Result | Total time | Failed requests | Longest outage |
+|---|---|---|---|---|
+| Never healthy | Rolled back before receiving visitors | 2 min 1 s | 0 | 0 s |
+| Crashes after going live | Rolled back to the previous version | 2 min 46 s | 645 | 46 s |
+| Repaired | Succeeded | 3 min 21 s | 0 | 0 s |
+
+All 645 failures, out of 25,159 requests, fall in the 46 seconds after the crash. About 36 seconds went on confirming the crash, 0.5 on the rollback itself, and 10 until visitors were served again. Each kind ran once, so these are examples, not averages. Data: [aws-rollback-2027-01-01.csv](results/aws-rollback-2027-01-01.csv).
 
 ## What happens in a release
 
