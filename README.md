@@ -2,7 +2,7 @@
 
 DeployHub deploys applications from GitHub using blue-green releases. It checks each new version before and after it receives traffic, and returns to the previous version when a check fails.
 
-**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator** by default, or for real in [Docker on your computer](docs/LOCAL-DOCKER.md), which is free. The AWS driver and the Terraform code are written and tested offline, but have not run on a real AWS account. See the [roadmap](docs/SPEC.md#9-roadmap).
+**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator** by default, or for real in [Docker on your computer](docs/LOCAL-DOCKER.md), which is free. The Terraform code has built a real AWS environment. The AWS driver has made [one real release](docs/AWS-DRIVER.md), which did not finish cleanly; the faults it exposed are fixed but not yet retried on AWS. See the [roadmap](docs/SPEC.md#9-roadmap).
 
 ## Run it
 

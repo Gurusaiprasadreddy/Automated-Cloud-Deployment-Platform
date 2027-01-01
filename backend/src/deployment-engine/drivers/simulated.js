@@ -23,6 +23,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
  *
  * checkHealth is also called for live releases, with ctx.watching set. It must throw only when the check
  * itself is impossible: that counts as a failure during a release, but as "unknown" for a live one.
+ * Errors that isConnectionError() recognises are different: the engine repeats checkHealth and rollback after them.
  * rollback and retire must be idempotent: the engine repeats them after a restart.
  * ctx = { project, deployment, slot, imageUri, previous, log, signal }
  * signal is aborted when a step runs out of time; a driver must then stop making changes.

@@ -38,7 +38,7 @@ flowchart LR
 | Deployment engine | Order of release steps, health decisions, rollback, restart recovery | Built |
 | Simulated driver | Stands in for AWS in development and tests | Built |
 | Docker driver | Real releases to containers on one computer, for demonstrations without a cloud ([guide](LOCAL-DOCKER.md)) | Built and measured |
-| AWS driver | Same interface, using ECS, Elastic Load Balancing and ECR ([guide](AWS-DRIVER.md)) | Built and tested against a fake AWS; not yet run on real AWS |
+| AWS driver | Same interface, using ECS, Elastic Load Balancing and ECR ([guide](AWS-DRIVER.md)) | Built and tested against a fake AWS; [one real release](AWS-DRIVER.md), which did not finish cleanly |
 | Live watcher | Checks live versions, replaces broken ones, raises alerts ([guide](MONITORING.md)) | Built; measured on local Docker |
 | Monitoring | Charts, app output and alerts, from Docker or CloudWatch | Built; the CloudWatch and SNS parts have not run on real AWS |
 | Build workflow | Test, build, verify, push to ECR ([details](CI.md)) | Built; the push to ECR is untested until AWS exists |
@@ -145,7 +145,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 
 **Why two ECS services.** ECS also offers built-in blue-green deployments, and task sets with an external controller. Two ordinary services keep the release and rollback decisions in DeployHub, which is what this project sets out to demonstrate, and map directly to the driver interface. The cost is more code than the built-in option.
 
-**Check first on real AWS:** a target group that no listener rule uses is not health-checked. The design keeps both groups in the rule, with the idle one at weight 0. Confirm on the first real release that the idle group then reports real health.
+**Health checks of the idle slot:** a target group that no listener rule uses is not health-checked. The design keeps both groups in the rule, with the idle one at weight 0. The first real release confirmed that the idle group then reports real health.
 
 **Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. The load balancer, the services and the NAT gateway are switched off by default. A `foundation` stack keeps the registry, CI role, state bucket and budget alert; `dev` and `prod` are separate environments. See [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
 

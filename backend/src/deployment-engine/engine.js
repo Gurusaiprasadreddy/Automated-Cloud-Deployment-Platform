@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Deployment, DeploymentLog, Project } from '../models/index.js';
+import { isConnectionError } from './connection.js';
 import { startProbe } from './traffic-probe.js';
 
 class StageError extends Error {
@@ -9,6 +10,11 @@ class StageError extends Error {
     this.stage = stage;
   }
 }
+
+/** DeployHub is shutting down while it has no connection. The deployment stays active, so the next start rolls it back. */
+class Interrupted extends Error {}
+
+const RETRY_SECONDS = 5;
 
 const otherSlot = (slot) => (slot === 'blue' ? 'green' : 'blue');
 
@@ -171,6 +177,7 @@ export class DeploymentEngine extends EventEmitter {
         },
       });
     } catch (err) {
+      if (err instanceof Interrupted) return;
       const failure = err instanceof StageError ? err : new StageError(deployment.status, err.message);
       if (deployment.slot) await this.#rollBack(ctx, failure);
       else await this.#fail(ctx, failure);
@@ -236,12 +243,33 @@ export class DeploymentEngine extends EventEmitter {
     }
   }
 
-  /** A check that errors counts as unhealthy. */
+  /** A check that gets an error for an answer counts as unhealthy. One that gets no answer is repeated. */
   async #check(ctx) {
     try {
-      return await this.#step(ctx, () => this.driver.checkHealth(ctx));
+      return await this.#untilConnected(ctx, () => this.driver.checkHealth(ctx));
     } catch (err) {
+      if (err instanceof Interrupted) throw err;
       return { healthy: false, detail: err.message };
+    }
+  }
+
+  /**
+   * Runs a driver call, and repeats it for as long as the platform cannot be reached. There is no time limit:
+   * without a connection nothing can be decided or changed, and both versions keep running meanwhile.
+   */
+  async #untilConnected(ctx, fn) {
+    for (let lostAt = null; ;) {
+      try {
+        const result = await this.#step(ctx, fn);
+        if (lostAt) await ctx.log(`Connected again after ${Math.round((Date.now() - lostAt) / 1000)} s`);
+        return result;
+      } catch (err) {
+        if (!isConnectionError(err)) throw err;
+        if (!lostAt) await ctx.log(`Cannot reach the platform, trying again until it answers: ${err.message}`, 'warn');
+        lostAt ??= Date.now();
+        if (this.#stopping) throw new Interrupted(err.message);
+        await sleep(RETRY_SECONDS * this.secondMs);
+      }
     }
   }
 
@@ -251,10 +279,11 @@ export class DeploymentEngine extends EventEmitter {
     await this.#setStatus(ctx, 'rolling_back', { failure: { stage: failure.stage, reason: failure.message } });
     let status = ctx.previous ? 'rolled_back' : 'failed';
     try {
-      await this.#step(ctx, () => this.driver.rollback(ctx));
+      await this.#untilConnected(ctx, () => this.driver.rollback(ctx));
       const previous = ctx.previous?.version ? `Version ${ctx.previous.version}` : 'The earlier release';
       if (ctx.previous) await ctx.log(ctx.deployment.trigger === 'recovery' ? `${previous} has the traffic again, but it was not healthy` : `${previous} is serving traffic`);
     } catch (err) {
+      if (err instanceof Interrupted) return;
       status = 'failed';
       await ctx.log(`Rollback failed, manual action needed: ${err.message}`, 'error');
       await Deployment.updateOne({ _id: ctx.deployment._id }, {

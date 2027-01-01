@@ -30,6 +30,8 @@ export class FakeAws {
   messages = []; // sent through SNS
   metrics = {}; // query id -> [[time, value]]
   metricQueries = [];
+  offline = false; // true: no request reaches AWS, as when DeployHub loses its connection
+  mixed = []; // traffic switches to a slot that still ran tasks of an older version
   failing = 0; // tasks of an otherwise healthy slot that fail their checks
 
   createClients = (region) => {
@@ -59,6 +61,7 @@ export class FakeAws {
   }
 
   async #handle(name, input) {
+    if (this.offline) throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${name}.amazonaws.com`), { code: 'ENOTFOUND' });
     this.calls.push(name);
     if (this.fail?.[name]) throw this.fail[name];
     const result = this.#respond(name, input);
@@ -91,20 +94,24 @@ export class FakeAws {
         const s = this.services[slot];
         if (!s) return { services: [], failures: [{ reason: 'MISSING' }] };
         const broken = this.images.get(this.image(slot)) === 'no-start';
+        if (s.old && --s.old.polls < 0) delete s.old;
         return {
           services: [{
             status: 'ACTIVE', desiredCount: s.desired, taskDefinition: this.#arn(s.revision),
             deployments: [{
               status: 'PRIMARY', taskDefinition: this.#arn(s.revision), runningCount: broken ? 0 : s.desired,
               rolloutState: broken ? 'FAILED' : 'COMPLETED', rolloutStateReason: broken ? 'ECS deployment circuit breaker: tasks failed to start.' : '',
-            }],
+            }, ...(s.old ? [{ status: 'ACTIVE', taskDefinition: this.#arn(s.old.revision), runningCount: s.old.running, pendingCount: 0 }] : [])],
           }],
         };
       }
       case 'UpdateService': {
         const s = this.services[this.#slotOf(target.services, input.service)];
-        s.desired = input.desiredCount;
-        if (input.taskDefinition) s.revision = Number(input.taskDefinition.split(':').at(-1));
+        const revision = input.taskDefinition ? Number(input.taskDefinition.split(':').at(-1)) : s.revision;
+        // As on real AWS: the replaced version stays for a while, and is scaled up together with the new one.
+        if (revision !== s.revision) s.old = { revision: s.revision, polls: 5 };
+        if (s.old) s.old.running = input.desiredCount;
+        Object.assign(s, { desired: input.desiredCount, revision });
         return {};
       }
       case 'DescribeTargetHealth': {
@@ -112,6 +119,7 @@ export class FakeAws {
         const TargetHealth = this.healthy(slot) ? { State: 'healthy' } : { State: 'unhealthy', Description: 'Health checks failed with these codes: [503]' };
         return { TargetHealthDescriptions: [
           ...Array.from({ length: this.services[slot].desired }, (_, i) => ({ TargetHealth: i < this.failing ? { State: 'unhealthy' } : TargetHealth })),
+          ...Array.from({ length: this.services[slot].old?.running ?? 0 }, () => ({ TargetHealth: { State: 'healthy' } })),
           { TargetHealth: { State: 'draining' } }, // leftovers must be ignored
         ] };
       }
@@ -122,6 +130,8 @@ export class FakeAws {
       case 'ModifyRule':
         this.weights = {};
         for (const g of input.Actions[0].ForwardConfig.TargetGroups) this.weights[this.#slotOf(target.target_group_arns, g.TargetGroupArn)] = g.Weight;
+        if (this.services[this.traffic()].old?.running) this.mixed.push(this.traffic());
+        this.onSwitch?.();
         return {};
       case 'Publish':
         if (!/^[\x20-\x7e]{1,99}$/.test(input.Subject)) throw error('InvalidParameterException', 'Invalid parameter: Subject');

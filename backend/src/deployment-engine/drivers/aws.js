@@ -10,6 +10,7 @@ import {
 } from '@aws-sdk/client-elastic-load-balancing-v2';
 import { PublishCommand, SNSClient } from '@aws-sdk/client-sns';
 import { Build } from '../../models/index.js';
+import { isConnectionError } from '../connection.js';
 
 const CONTAINER = 'app'; // name used by the Terraform app module
 const COMMIT_TAG = /^[0-9a-f]{40}$/;
@@ -31,14 +32,18 @@ const METRICS = [
 ];
 const METRICS_CACHE_MS = 55_000; // CloudWatch charges for every metric read, and has one value a minute
 
+// Without limits, a dropped connection can keep a health check waiting for more than a minute.
+const requestHandler = { connectionTimeout: 5000, requestTimeout: 10_000, throwOnRequestTimeout: true };
+
 function defaultClients(region) {
+  const options = { region, requestHandler };
   return {
-    ecs: new ECSClient({ region }),
-    elb: new ElasticLoadBalancingV2Client({ region }),
-    ecr: new ECRClient({ region }),
-    cloudwatch: new CloudWatchClient({ region }),
-    logs: new CloudWatchLogsClient({ region }),
-    sns: new SNSClient({ region }),
+    ecs: new ECSClient(options),
+    elb: new ElasticLoadBalancingV2Client(options),
+    ecr: new ECRClient(options),
+    cloudwatch: new CloudWatchClient(options),
+    logs: new CloudWatchLogsClient(options),
+    sns: new SNSClient(options),
   };
 }
 
@@ -68,12 +73,15 @@ export class AwsDriver {
     return { ...this.#clients.get(region), target };
   }
 
-  /** Calls `check` until it returns a value. The engine aborts the signal when the step runs out of time. */
+  /** Calls `check` until it returns a value, also through a lost connection. The engine aborts the signal when the step runs out of time. */
   async #poll(ctx, check) {
     const { signal } = ctx;
     for (;;) {
       signal?.throwIfAborted();
-      const result = await check();
+      const result = await check().catch((err) => {
+        if (!isConnectionError(err)) throw err;
+        return null;
+      });
       if (result) return result;
       await sleep(this.pollMs, undefined, { signal });
     }
@@ -165,16 +173,24 @@ export class AwsDriver {
 
     ctx.signal?.throwIfAborted();
     const service = target.services[slot];
+    // Two steps: ECS scales the replaced version up together with the new one while it still knows both.
     await ecs.send(new UpdateServiceCommand({
-      cluster: target.cluster, service, taskDefinition: created.taskDefinitionArn, desiredCount, forceNewDeployment: true,
+      cluster: target.cluster, service, taskDefinition: created.taskDefinitionArn, desiredCount: 0, forceNewDeployment: true,
     }));
+    const isNew = (d) => d.taskDefinition === created.taskDefinitionArn;
+    await this.#poll(ctx, async () => {
+      const { deployments } = await this.#service(project, slot);
+      return deployments.length > 0 && deployments.every(isNew);
+    });
+    ctx.signal?.throwIfAborted();
+    await ecs.send(new UpdateServiceCommand({ cluster: target.cluster, service, desiredCount }));
     await ctx.log(`Starting ${desiredCount} ${desiredCount === 1 ? 'task' : 'tasks'} in ${service}`);
 
     let progress;
     await this.#poll(ctx, async () => {
       const current = await this.#service(project, slot);
       const release = current.deployments?.find((d) => d.status === 'PRIMARY');
-      if (release?.taskDefinition !== created.taskDefinitionArn) return null; // ECS has not caught up yet
+      if (!release || !current.deployments.every(isNew)) return null; // ECS has not caught up yet
       if (release.rolloutState === 'FAILED') throw new Error(`ECS could not start the tasks: ${release.rolloutStateReason}`);
 
       // Wait for the first verdict on every new task. Judging it is the validation step's job.
@@ -182,7 +198,7 @@ export class AwsDriver {
       const decided = targets.filter((t) => ['healthy', 'unhealthy'].includes(t.TargetHealth.State)).length;
       const line = `${release.runningCount} of ${desiredCount} tasks running, ${decided} checked by the load balancer`;
       if (line !== progress) await ctx.log(progress = line);
-      return release.runningCount >= desiredCount && decided >= desiredCount && decided === targets.length;
+      return release.runningCount >= desiredCount && decided === desiredCount && targets.length === desiredCount;
     });
   }
 

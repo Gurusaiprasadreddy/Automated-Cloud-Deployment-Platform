@@ -1,13 +1,20 @@
 # Releasing to AWS
 
-With `DEPLOY_DRIVER=aws`, DeployHub releases to the ECS services created by Terraform. The driver is tested against an in-memory fake of AWS. **It has not run on a real AWS account yet**, so treat the first release as a test.
+With `DEPLOY_DRIVER=aws`, DeployHub releases to the ECS services created by Terraform. The driver is tested against an in-memory fake of AWS.
+
+**One release has run on a real AWS account, on 1 January 2027, and it did not finish cleanly.** Traffic moved to the new version, then DeployHub's own internet connection failed. It exposed two faults, which are fixed and covered by tests but have not been tried on real AWS since:
+
+- A lost connection counted as a broken release, and the rollback gave up when it could not reach AWS. Now DeployHub waits for the connection and then continues.
+- ECS started a task of the slot's old version next to the new one, so some visitors still got the old version for up to 28 seconds after the switch. Now the old version is removed from the slot before anything starts there.
+
+No downtime figure can be taken from that release, because the measuring computer was offline.
 
 ## What happens in a release
 
 | Phase | On AWS |
 |---|---|
 | Build | Wait until GitHub Actions has published the image for the commit to ECR |
-| Deploy | Register a task definition with the new image and start it in the idle service, with as many tasks as the running version |
+| Deploy | Register a task definition with the new image, put it in the idle service with no tasks, and once the old version is gone from that service, start as many tasks as the running version has |
 | Validate | Require healthy results from the load balancer's checks. Traffic has not moved yet |
 | Switch traffic | Set the load balancer rule to 100% for the new slot |
 | Watch | Keep checking. The old version is still running |
@@ -62,6 +69,7 @@ Then push to `main`, or press **Deploy newest image**.
 - **After the release**, DeployHub keeps watching, shows CloudWatch charts and logs, and sends alerts by email. See [MONITORING.md](MONITORING.md).
 - **Watch period.** The load balancer checks every 10 seconds and needs two failures to call a task unhealthy. A watch shorter than about 30 seconds can miss a crash. New projects use 120.
 - **Simulated history is kept** and labelled. Simulated versions cannot be deployed to AWS.
+- **If DeployHub loses its connection** during a health check or rollback, it keeps trying until AWS answers. Meanwhile visitors keep the version they had, and both versions may be running and billed.
 - **Stopping DeployHub** during a release is safe: the release is rolled back at the next start. Until then, both versions may be running and billed.
 
 ## If a release fails

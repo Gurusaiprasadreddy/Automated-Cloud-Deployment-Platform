@@ -151,6 +151,71 @@ test('AWS errors roll back and are shown', async () => {
   assert.equal(aws.traffic(), 'blue');
 });
 
+test('traffic never moves to a slot that still runs an older version', async () => {
+  const { aws, deploy } = await setup();
+  for (const n of [1, 2, 3]) {
+    const d = await deploy(sha(n), 'healthy');
+    assert.equal(d.status, 'succeeded', d.failure?.reason);
+  }
+  assert.deepEqual(aws.mixed, []);
+});
+
+test('losing the connection to AWS does not count as a broken release', async () => {
+  const { aws, deploy } = await setup();
+  await deploy(sha(1), 'healthy');
+  aws.onSwitch = () => {
+    aws.offline = true;
+    setTimeout(() => { aws.offline = false; }, 100);
+  };
+  const d = await deploy(sha(2), 'healthy');
+  assert.equal(d.status, 'succeeded', d.failure?.reason);
+  assert.equal(aws.traffic(), 'green');
+  const lines = await messages(d);
+  assert.equal(lines.filter((m) => m.includes('Cannot reach')).length, 1, 'reported once, not at every attempt');
+  assert.ok(lines.some((m) => m.includes('Connected again')));
+});
+
+test('a rollback keeps trying until AWS can be reached', async () => {
+  const { aws, deploy } = await setup();
+  await deploy(sha(1), 'healthy');
+  const respond = aws.healthy.bind(aws);
+  aws.onSwitch = () => {
+    aws.onSwitch = null;
+    aws.healthy = (slot) => {
+      // The second failed check starts the rollback. The connection breaks right then.
+      if (slot === 'green' && (aws.failed = (aws.failed ?? 0) + 1) === 2) {
+        setImmediate(() => { aws.offline = true; });
+        setTimeout(() => { aws.offline = false; }, 100);
+      }
+      return respond(slot);
+    };
+  };
+  const bad = await deploy(sha(2), 'crash');
+  assert.equal(bad.status, 'rolled_back', bad.failure?.reason);
+  assert.deepEqual(aws.weights, { blue: 100, green: 0 });
+  assert.equal(aws.services.green.desired, 0);
+  assert.ok((await messages(bad)).some((m) => m.includes('Cannot reach')));
+});
+
+test('stopping DeployHub while AWS cannot be reached leaves the rollback for the next start', async () => {
+  const { aws, engine, project, start } = await setup();
+  aws.publish(sha(1));
+  await start(sha(1));
+  await engine.idle();
+  aws.publish(sha(2));
+  const offline = new Promise((resolve) => { aws.onSwitch = () => { aws.offline = true; resolve(); }; });
+  const d = await start(sha(2));
+  await offline;
+  await engine.stop();
+  assert.equal((await reload(d)).active, true);
+
+  Object.assign(aws, { offline: false, onSwitch: null });
+  await new DeploymentEngine({ driver: engine.driver, secondMs: 1 }).recover();
+  assert.equal((await reload(d)).status, 'rolled_back');
+  assert.equal(aws.traffic(), 'blue');
+  assert.equal((await Project.findById(project._id)).live.version, 1);
+});
+
 test('a step that times out stops calling AWS', async () => {
   const { aws, engine, start } = await setup({ stepTimeoutMs: 150 });
   const d = await start(sha(1)); // never published
