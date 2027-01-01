@@ -176,7 +176,7 @@ resource "aws_ecs_task_definition" "app" {
     essential              = true
     readonlyRootFilesystem = true
     stopTimeout            = 30
-    linuxParameters        = { capabilities = { drop = ["ALL"] } }
+    linuxParameters        = { capabilities = { add = [], drop = ["ALL"] } } # AWS returns the empty list; leaving it out shows a change on every plan
     environment            = [{ name = "PORT", value = tostring(var.container_port) }]
     portMappings           = [{ containerPort = var.container_port, protocol = "tcp" }]
 
