@@ -30,6 +30,9 @@ mock_provider "aws" {
   mock_resource "aws_ecs_task_definition" {
     defaults = { arn = "arn:aws:ecs:ap-south-1:123456789012:task-definition/sample-app:1" }
   }
+  mock_resource "aws_appautoscaling_target" {
+    defaults = { arn = "arn:aws:application-autoscaling:ap-south-1:123456789012:scalable-target/0ec51a2b" }
+  }
   mock_resource "aws_sns_topic" {
     defaults = { arn = "arn:aws:sns:ap-south-1:123456789012:alerts" }
   }
@@ -91,7 +94,7 @@ run "everything_switched_on" {
   }
 
   assert {
-    condition     = output.sample_app.alerts_topic_arn != null && output.sample_app.log_group != null && output.deployer_role_arn != null && length(output.billed_by_the_hour) == 3 && length(output.sample_app.services) == 2 && output.url != null
+    condition     = output.sample_app.alerts_topic_arn != null && output.sample_app.max_tasks == 3 && output.sample_app.log_group != null && output.deployer_role_arn != null && length(output.billed_by_the_hour) == 3 && length(output.sample_app.services) == 2 && output.url != null
     error_message = "The switches must create the load balancer, both services and the NAT gateway."
   }
 }
@@ -104,12 +107,13 @@ run "deployer_can_only_change_its_own_app" {
   }
 
   variables {
-    service_arns       = ["arn:aws:ecs:ap-south-1:123456789012:service/c/blue", "arn:aws:ecs:ap-south-1:123456789012:service/c/green"]
-    listener_rule_arn  = "arn:aws:elasticloadbalancing:ap-south-1:123456789012:listener-rule/app/x/1/2/3"
-    task_family        = "sample-app-test"
-    execution_role_arn = "arn:aws:iam::123456789012:role/execution"
-    alerts_topic_arn   = "arn:aws:sns:ap-south-1:123456789012:alerts"
-    log_group_arn      = "arn:aws:logs:ap-south-1:123456789012:log-group:/deployhub/sample-app-test"
+    service_arns         = ["arn:aws:ecs:ap-south-1:123456789012:service/c/blue", "arn:aws:ecs:ap-south-1:123456789012:service/c/green"]
+    listener_rule_arn    = "arn:aws:elasticloadbalancing:ap-south-1:123456789012:listener-rule/app/x/1/2/3"
+    scalable_target_arns = ["arn:aws:application-autoscaling:ap-south-1:123456789012:scalable-target/1"]
+    task_family          = "sample-app-test"
+    execution_role_arn   = "arn:aws:iam::123456789012:role/execution"
+    alerts_topic_arn     = "arn:aws:sns:ap-south-1:123456789012:alerts"
+    log_group_arn        = "arn:aws:logs:ap-south-1:123456789012:log-group:/deployhub/sample-app-test"
   }
 
   assert {
@@ -118,6 +122,11 @@ run "deployer_can_only_change_its_own_app" {
       s.Sid == "Read" || !contains(flatten([s.Resource]), "*")
     ])
     error_message = "Every action that changes something must name its resources."
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.release.policy).Statement : s.Resource if s.Sid == "Scaling"]) == ["arn:aws:application-autoscaling:ap-south-1:123456789012:scalable-target/1"]
+    error_message = "DeployHub must be able to move automatic scaling between the slots."
   }
 }
 
@@ -153,6 +162,17 @@ run "app_release_settings" {
     alb_security_group_id = "sg-alb"
     listener_arn          = "arn:aws:elasticloadbalancing:ap-south-1:123456789012:listener/app/deployhub/1111111111111111/2222222222222222"
     initial_image_tag     = "abc123"
+    max_tasks             = 3
+  }
+
+  assert {
+    condition     = aws_appautoscaling_target.slot["blue"].min_capacity == 1 && !aws_appautoscaling_target.slot["blue"].suspended_state[0].dynamic_scaling_out_suspended && aws_appautoscaling_target.slot["blue"].resource_id == "service/deployhub/sample-app-test-blue"
+    error_message = "The first release must be able to scale."
+  }
+
+  assert {
+    condition     = aws_appautoscaling_target.slot["green"].min_capacity == 0 && aws_appautoscaling_target.slot["green"].suspended_state[0].dynamic_scaling_out_suspended
+    error_message = "Scaling must not start a task in the idle slot."
   }
 
   assert {
@@ -192,6 +212,8 @@ run "without_an_image_no_task_runs" {
   }
 
   variables {
+    max_tasks             = 1
+    initial_image_tag     = null # also when a local terraform.tfvars sets one
     region                = "ap-south-1"
     enable_load_balancer  = true
     enable_services       = true
@@ -200,8 +222,8 @@ run "without_an_image_no_task_runs" {
   }
 
   assert {
-    condition     = length(aws_ecs_service.slot) == 2 && alltrue([for s in aws_ecs_service.slot : s.desired_count == 0])
-    error_message = "No tasks may start without an image."
+    condition     = length(aws_ecs_service.slot) == 2 && alltrue([for s in aws_ecs_service.slot : s.desired_count == 0]) && length(aws_appautoscaling_target.slot) == 0
+    error_message = "No tasks may start without an image, and scaling is off with a maximum of 1."
   }
 }
 

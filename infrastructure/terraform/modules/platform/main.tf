@@ -49,6 +49,7 @@ module "sample_app" {
   repository_url              = data.aws_ecr_repository.sample.repository_url
   repository_arn              = data.aws_ecr_repository.sample.arn
   initial_image_tag           = var.initial_image_tag
+  max_tasks                   = var.max_tasks
   log_retention_days          = var.log_retention_days
   existing_execution_role_arn = var.existing_execution_role_arn
 }
@@ -68,12 +69,13 @@ module "deployer" {
   source = "../deployer"
   count  = var.enable_services && var.existing_execution_role_arn == null ? 1 : 0
 
-  name               = "${local.name}-deployer"
-  service_arns       = module.sample_app.service_arns
-  listener_rule_arn  = module.sample_app.deployment.listener_rule_arn
-  task_family        = module.sample_app.deployment.task_family
-  execution_role_arn = module.sample_app.execution_role_arn
-  repository_arn     = data.aws_ecr_repository.sample.arn
-  alerts_topic_arn   = module.monitoring.topic_arn
-  log_group_arn      = module.sample_app.log_group_arn
+  name                 = "${local.name}-deployer"
+  service_arns         = module.sample_app.service_arns
+  scalable_target_arns = module.sample_app.scalable_target_arns
+  listener_rule_arn    = module.sample_app.deployment.listener_rule_arn
+  task_family          = module.sample_app.deployment.task_family
+  execution_role_arn   = module.sample_app.execution_role_arn
+  repository_arn       = data.aws_ecr_repository.sample.arn
+  alerts_topic_arn     = module.monitoring.topic_arn
+  log_group_arn        = module.sample_app.log_group_arn
 }

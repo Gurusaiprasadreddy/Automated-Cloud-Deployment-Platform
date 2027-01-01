@@ -164,6 +164,7 @@ export class DeploymentEngine extends EventEmitter {
       await this.#step(ctx, () => driver.switchTraffic(ctx));
 
       await this.#setStatus(ctx, 'baking');
+      if (driver.afterSwitch) await this.#untilConnected(ctx, () => driver.afterSwitch(ctx));
       await this.#bake(ctx);
 
       await Project.updateOne({ _id: ctx.project._id }, {
@@ -234,9 +235,10 @@ export class DeploymentEngine extends EventEmitter {
     let failures = 0;
     for (let i = 0; i < checks; i++) {
       await sleep(intervalSeconds * this.secondMs);
-      const { healthy, detail } = await this.#check(ctx);
+      const { healthy, certain, detail } = await this.#check(ctx);
       failures = healthy ? 0 : failures + 1;
-      if (!healthy) await ctx.log(`Live check failed (${failures}/${unhealthyThreshold}): ${detail}`, 'warn');
+      if (!healthy) await ctx.log(`Live check failed${certain ? '' : ` (${failures}/${unhealthyThreshold})`}: ${detail}`, 'warn');
+      if (!healthy && certain) throw new StageError('baking', `The new version stopped working after receiving traffic: ${detail}`);
       if (failures >= unhealthyThreshold) {
         throw new StageError('baking', `Failed ${failures} health checks in a row after receiving traffic`);
       }

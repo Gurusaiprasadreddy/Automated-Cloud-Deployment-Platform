@@ -41,6 +41,7 @@ const projectSchema = new Schema({
     repositoryUrl: String,
     logGroup: String,
     alertsTopicArn: String,
+    maxTasks: Number, // set when Terraform created automatic scaling
   },
   // The release currently receiving traffic. Only the engine writes this.
   live: {

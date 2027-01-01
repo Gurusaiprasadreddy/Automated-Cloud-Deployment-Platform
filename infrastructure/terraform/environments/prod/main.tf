@@ -14,5 +14,6 @@ module "platform" {
   alert_email                 = var.alert_email
   ecr_repository              = var.ecr_repository
   initial_image_tag           = var.initial_image_tag
+  max_tasks                   = var.max_tasks
   existing_execution_role_arn = var.existing_execution_role_arn
 }

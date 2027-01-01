@@ -10,6 +10,7 @@
     "test:docker": "node --test --test-timeout=240000 \"test/docker/*.test.js\""
   },
   "dependencies": {
+    "@aws-sdk/client-application-auto-scaling": "^3.1198.0",
     "@aws-sdk/client-cloudwatch": "^3.1198.0",
     "@aws-sdk/client-cloudwatch-logs": "^3.1198.0",
     "@aws-sdk/client-ecr": "^3.1198.0",

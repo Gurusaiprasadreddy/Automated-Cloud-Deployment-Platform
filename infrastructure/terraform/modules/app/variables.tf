@@ -109,6 +109,23 @@ variable "enable_services" {
   }
 }
 
+variable "max_tasks" {
+  description = "Most tasks that automatic scaling may run in the slot with traffic. 1 turns scaling off."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.max_tasks >= 1 && var.max_tasks <= 20 && floor(var.max_tasks) == var.max_tasks
+    error_message = "Use a whole number from 1 to 20."
+  }
+}
+
+variable "target_cpu_percent" {
+  description = "Average CPU use that automatic scaling aims for."
+  type        = number
+  default     = 50
+}
+
 variable "assign_public_ip" {
   description = "Give tasks a public address. Needed to pull images from public subnets."
   type        = bool

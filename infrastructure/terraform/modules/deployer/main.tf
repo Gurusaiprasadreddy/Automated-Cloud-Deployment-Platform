@@ -26,7 +26,7 @@ resource "aws_iam_role_policy" "release" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid      = "Services"
         Effect   = "Allow"
@@ -83,6 +83,13 @@ resource "aws_iam_role_policy" "release" {
         ]
         Resource = "*"
       },
-    ]
+      ], length(var.scalable_target_arns) == 0 ? [] : [
+      {
+        Sid      = "Scaling"
+        Effect   = "Allow"
+        Action   = "application-autoscaling:RegisterScalableTarget"
+        Resource = var.scalable_target_arns
+      },
+    ])
   })
 }

@@ -25,6 +25,14 @@ It sends about 14 requests a second: 10 over new connections and 4 over connecti
 
 Failed requests do not fail the run, because they are the result. The address must be an AWS load balancer. **The repository is public, so the address is visible to anyone who reads the run.**
 
+## High-traffic test
+
+`.github/workflows/load-test.yml` shows automatic scaling. Start it by hand like the visitor test, with the same address. It sends a tenth of the chosen rate for one minute, half for two minutes, the full rate for the minutes chosen, and a tenth again. The defaults take 14 minutes and reach 300 requests a second.
+
+The run summary shows the response time and failures of every minute. The number of tasks is in DeployHub's **Healthy tasks** chart. AWS needs a few minutes of high CPU use before it adds a task, and about 15 quiet minutes before it removes one.
+
+One task has a quarter of a CPU. On a laptop with the same limit, 300 requests a second used about 87% of it, and 600 were too many. AWS's processors may differ.
+
 ## Sample application
 
 `sample-app/` is the Express application that DeployHub will deploy.

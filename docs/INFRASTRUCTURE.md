@@ -49,6 +49,7 @@ Everything billed by the hour is **off by default**, behind a switch in `terrafo
 
 With the first two on and one task running, the total is about 0.05 dollars an hour, or 38 a month if left on. With all three off, an environment has no hourly charges. Stored images, state files and logs cost a small amount.
 
+- `max_tasks` (3 by default) limits automatic scaling. The rules are free, but every added task is billed while it runs.
 - The services need the load balancer. Terraform refuses `enable_services` on its own.
 - The load balancer needs two availability zones. Subnets in the second zone are free.
 - Without a NAT gateway, tasks run in the public subnets with a public address. Their security group admits only the load balancer.

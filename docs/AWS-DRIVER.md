@@ -31,7 +31,7 @@ All 645 failures, out of 25,159 requests, fall in the 46 seconds after the crash
 | Build | Wait until GitHub Actions has published the image for the commit to ECR |
 | Deploy | Register a task definition with the new image, put it in the idle service with no tasks, and once the old version is gone from that service, start as many tasks as the running version has |
 | Validate | Require healthy results from the load balancer's checks. Traffic has not moved yet |
-| Switch traffic | Set the load balancer rule to 100% for the new slot |
+| Switch traffic | Set the load balancer rule to 100% for the new slot, then move automatic scaling to it |
 | Watch | Keep checking. The old version is still running |
 | Finish | Stop the old version's tasks |
 
@@ -94,7 +94,8 @@ A crash needs visitors: open the app's address, or start the **Visitor test** wo
 - **Repeat step 3** whenever Terraform has recreated the load balancer or services, because their identifiers change.
 - **Registration closes** in this mode once one account exists, since every account could release to AWS.
 - **After the release**, DeployHub keeps watching, shows CloudWatch charts and logs, and sends alerts by email. See [MONITORING.md](MONITORING.md).
-- **Watch period.** The load balancer checks every 10 seconds and needs two failures to call a task unhealthy. A watch shorter than about 30 seconds can miss a crash. New projects use 120.
+- **Watch period.** The load balancer checks every 5 seconds and needs two failures to call a task unhealthy. When no task of the new version works, DeployHub rolls back at once; otherwise it waits for the number of failures in the project's settings. A watch shorter than about 30 seconds can miss a crash. New projects use 120, and check every 5 seconds. These times are newer than the rollback results above, and not yet measured on AWS.
+- **Automatic scaling.** With `max_tasks` above 1, AWS adds tasks to the slot with traffic when its CPU use passes 50%, and removes them later. The idle slot never scales. A new version starts with as many tasks as the live one had at that moment. Projects connected before scaling existed need step 3 again. Not yet tried on AWS.
 - **Simulated history is kept** and labelled. Simulated versions cannot be deployed to AWS.
 - **If DeployHub loses its connection** during a health check or rollback, it keeps trying until AWS answers. Meanwhile visitors keep the version they had, and both versions may be running and billed.
 - **Stopping DeployHub** during a release is safe: the release is rolled back at the next start. Until then, both versions may be running and billed.

@@ -9,13 +9,13 @@ import { encrypt, generateSecret } from '../services/crypto.js';
 
 const int = (min, max) => z.number().int().min(min).max(max);
 
-/** AWS decides on health every 10 seconds, so real releases need a longer watch than simulated ones. */
+/** The load balancer checks every 5 seconds and needs two failures, so real releases need a longer watch than simulated ones. */
 export const healthDefaults = (driver) => ({
   path: '/health',
-  intervalSeconds: driver === 'aws' ? 10 : 2,
+  intervalSeconds: driver === 'aws' ? 5 : 2,
   healthyThreshold: 3,
   unhealthyThreshold: driver === 'aws' ? 2 : 3,
-  maxAttempts: 6,
+  maxAttempts: driver === 'aws' ? 12 : 6,
   bakeSeconds: driver === 'aws' ? 120 : 10,
 });
 
@@ -34,6 +34,7 @@ const awsSchema = z.object({
   repository_url: z.string().regex(/^\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com\/[\w/.-]+$/, 'Must be an ECR repository URL'),
   log_group: z.string().regex(/^[\w./#-]{1,512}$/).optional(),
   alerts_topic_arn: z.string().regex(/^arn:aws:sns:[a-z0-9-]+:\d{12}:[\w-]+$/, 'Must be the ARN of an SNS topic').optional(),
+  max_tasks: int(2, 20).nullish(),
 }).transform((t) => ({
   cluster: t.cluster,
   services: t.services,
@@ -43,6 +44,7 @@ const awsSchema = z.object({
   repositoryUrl: t.repository_url,
   logGroup: t.log_group,
   alertsTopicArn: t.alerts_topic_arn,
+  maxTasks: t.max_tasks ?? undefined,
 }));
 
 const projectSchema = (defaults) => z.strictObject({

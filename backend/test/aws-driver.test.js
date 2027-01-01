@@ -94,6 +94,54 @@ test('a version whose tasks exit under traffic is rolled back', async () => {
   assert.ok((await messages(bad)).some((m) => m.includes('no tasks are registered')));
 });
 
+test('when no task works any more, one check is enough to roll back', async () => {
+  const { aws, project, deploy } = await setup();
+  await Project.updateOne({ _id: project._id }, { 'health.unhealthyThreshold': 3, 'health.bakeSeconds': 10 });
+  await deploy(sha(1), 'healthy');
+  for (const behaviour of ['crash', 'exit']) {
+    const bad = await deploy(sha(behaviour.length), behaviour);
+    assert.equal(bad.status, 'rolled_back');
+    assert.match(bad.failure.reason, /stopped working after receiving traffic/);
+    assert.equal((await messages(bad)).filter((m) => m.startsWith('Live check failed')).length, 1);
+    assert.equal(aws.traffic(), 'blue');
+  }
+});
+
+test('automatic scaling follows the traffic and never starts a task in the idle slot', async () => {
+  const { aws, deploy } = await setup();
+  await deploy(sha(1), 'healthy');
+  assert.deepEqual(aws.scaling, { blue: { min: 1, on: true }, green: { min: 0, on: false } });
+  await deploy(sha(2), 'healthy');
+  assert.deepEqual(aws.scaling, { blue: { min: 0, on: false }, green: { min: 1, on: true } });
+  assert.equal(aws.services.blue.desired, 0);
+
+  aws.services.green.desired = 3; // scaled up by AWS
+  const bad = await deploy(sha(3), 'crash');
+  assert.equal(bad.status, 'rolled_back');
+  assert.deepEqual(aws.scaling, { blue: { min: 0, on: false }, green: { min: 1, on: true } });
+  assert.deepEqual([aws.services.blue.desired, aws.services.green.desired], [0, 3]);
+});
+
+test('tasks added by automatic scaling while the release is watched do not count as broken', async () => {
+  const { aws, deploy } = await setup();
+  aws.onSwitch = () => { aws.starting = 2; };
+  const d = await deploy(sha(1), 'healthy');
+  assert.equal(d.status, 'succeeded', d.failure?.reason);
+});
+
+test('a release does not depend on automatic scaling', async () => {
+  const { aws, project, deploy } = await setup();
+  aws.fail = { RegisterScalableTarget: Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' }) };
+  const d = await deploy(sha(1), 'healthy');
+  assert.equal(d.status, 'succeeded', d.failure?.reason);
+  assert.ok((await messages(d)).some((m) => m.includes('Could not turn automatic scaling on')));
+
+  await Project.updateOne({ _id: project._id }, { $unset: { 'aws.maxTasks': 1 } });
+  aws.calls.length = 0;
+  assert.equal((await deploy(sha(2), 'healthy')).status, 'succeeded');
+  assert.ok(!aws.calls.includes('RegisterScalableTarget'), 'not used when Terraform created none');
+});
+
 test('tasks that cannot start are reported with the reason from ECS', async () => {
   const { aws, deploy } = await setup();
   await deploy(sha(1), 'healthy');
@@ -193,8 +241,8 @@ test('a rollback keeps trying until AWS can be reached', async () => {
   aws.onSwitch = () => {
     aws.onSwitch = null;
     aws.healthy = (slot) => {
-      // The second failed check starts the rollback. The connection breaks right then.
-      if (slot === 'green' && (aws.failed = (aws.failed ?? 0) + 1) === 2) {
+      // The first failed check starts the rollback. The connection breaks right then.
+      if (slot === 'green' && (aws.failed = (aws.failed ?? 0) + 1) === 1) {
         setImmediate(() => { aws.offline = true; });
         setTimeout(() => { aws.offline = false; }, 100);
       }

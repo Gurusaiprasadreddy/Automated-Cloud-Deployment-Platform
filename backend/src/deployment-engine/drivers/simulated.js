@@ -6,7 +6,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
  *
  *   build(ctx)            -> { imageUri, commit? }
  *   deployCandidate(ctx)  start ctx.slot running ctx.imageUri, no traffic yet
- *   checkHealth(ctx)      -> { healthy, detail } for ctx.slot
+ *   afterSwitch(ctx)      optional work once traffic has moved; repeated while the platform cannot be reached
+ *   checkHealth(ctx)      -> { healthy, detail, certain? } for ctx.slot. `certain` rolls a live release back without a second check
  *   switchTraffic(ctx)    send all traffic to ctx.slot
  *   rollback(ctx)         send traffic to ctx.previous (or nowhere), stop ctx.slot
  *   retire(ctx)           stop the old slot after a successful release

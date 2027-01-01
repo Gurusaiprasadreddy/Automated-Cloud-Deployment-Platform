@@ -73,7 +73,7 @@ stateDiagram-v2
 | `deploying` | Start the version in the idle slot | Stop it; traffic never moved |
 | `validating` | Require `healthyThreshold` passes in a row within `maxAttempts` | Stop it; traffic never moved |
 | `switching` | Send all traffic to the new slot | Restore the old slot |
-| `baking` | Watch the live version for about `bakeSeconds`; the old slot stays running | After `unhealthyThreshold` failures in a row, restore the old slot |
+| `baking` | Watch the live version for about `bakeSeconds`; the old slot stays running | After `unhealthyThreshold` failures in a row, or at once when the platform reports that nothing works, restore the old slot |
 
 Rules the engine keeps:
 
@@ -150,7 +150,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 
 **Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. The load balancer, the services and the NAT gateway are switched off by default. A `foundation` stack keeps the registry, CI role, state bucket and budget alert; `dev` and `prod` are separate environments. See [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
 
-**Scaling.** Automatic scaling is not configured yet. DeployHub starts each new version with as many tasks as the running one. Scaling rules must be moved between slots during a release, because a minimum task count would otherwise start tasks in the idle slot.
+**Scaling.** AWS Application Auto Scaling keeps the average CPU use near 50%, with 1 to 3 tasks by default. Terraform creates the rules for both slots, and DeployHub turns them on for the slot with traffic only. The idle slot gets a minimum of 0, because AWS moves the task count into the allowed range at every change, which would otherwise start the old version again. DeployHub starts each new version with as many tasks as the running one. Tested against a fake AWS; not yet tried on real AWS.
 
 ## 8. Security
 

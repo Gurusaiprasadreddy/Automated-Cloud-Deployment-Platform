@@ -6,7 +6,7 @@ DeployHub keeps checking a version after its release. If the version stops worki
 |---|---|---|
 | State | Tested and measured with real containers | Charts, app output and alerts worked on real AWS. Self-repair after a finished release was tested only against a fake AWS |
 | Health check | HTTP request to the container | Target health from the load balancer |
-| Charts | Response time, processor and memory, every 10 seconds | Requests, server errors, response time, processor and memory from CloudWatch, one value a minute. Errors made by the load balancer itself, as during a crash, are not counted yet |
+| Charts | Response time, processor and memory, every 10 seconds | Requests, server errors, response time, healthy tasks, processor and memory from CloudWatch, one value a minute. Server errors include those the load balancer returns when no task works |
 | App output | `docker logs` | CloudWatch Logs |
 | Alerts | On the dashboard | On the dashboard, and by email through Amazon SNS |
 
@@ -54,4 +54,4 @@ Alerts are kept for 90 days and chart values for one day.
 
 **Email on AWS.** Set `alert_email` in the environment's Terraform settings and open the confirmation link that AWS sends. Then paste `terraform output -json sample_app` into the project's settings. It contains the alert topic and the log group, so repeat this step if the target was added before they existed. Terraform also creates CloudWatch alarms that work when DeployHub is closed.
 
-**Cost on AWS.** CloudWatch charges for each metric read through its API. DeployHub reads 10 metrics at most once a minute, and only while someone has the Monitoring tab open.
+**Cost on AWS.** CloudWatch charges for each metric read through its API. DeployHub reads 13 metrics at most once a minute, and only while someone has the Monitoring tab open.

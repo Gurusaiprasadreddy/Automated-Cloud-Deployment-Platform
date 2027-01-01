@@ -1,0 +1,44 @@
+name: High-traffic test
+
+# Raises the request rate on the deployed sample app, to show automatic scaling. Started by hand only.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Address of the app (the "url" output of Terraform)
+        required: true
+        type: string
+      rate:
+        description: Requests a second at full load, from 10 to 1000
+        required: true
+        default: 300
+        type: number
+      minutes:
+        description: Minutes at full load, from 1 to 20. Four more are added for the other steps
+        required: true
+        default: 10
+        type: number
+
+permissions:
+  contents: read
+
+concurrency: load-test
+
+jobs:
+  load:
+    name: Send high traffic
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Send requests
+        env:
+          TARGET_URL: ${{ inputs.url }}
+          RATE: ${{ inputs.rate }}
+          MINUTES: ${{ inputs.minutes }}
+        run: node scripts/load-test.mjs

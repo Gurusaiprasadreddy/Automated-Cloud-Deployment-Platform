@@ -8,6 +8,7 @@ locals {
   slots              = toset(["blue", "green"])
   create_role        = var.existing_execution_role_arn == null
   execution_role_arn = local.create_role ? aws_iam_role.execution[0].arn : var.existing_execution_role_arn
+  initial_tasks      = { blue = var.initial_image_tag != null ? 1 : 0, green = 0 }
 }
 
 resource "aws_cloudwatch_log_group" "app" {
@@ -58,8 +59,8 @@ resource "aws_lb_target_group" "slot" {
   health_check {
     path                = var.health_path
     matcher             = "200"
-    interval            = 10
-    timeout             = 5
+    interval            = 5 # the shortest AWS allows: a crash is noticed sooner
+    timeout             = 4
     healthy_threshold   = 2
     unhealthy_threshold = 2
   }
@@ -198,7 +199,7 @@ resource "aws_ecs_service" "slot" {
   cluster         = var.cluster_arn
   task_definition = aws_ecs_task_definition.app.arn
   launch_type     = "FARGATE"
-  desired_count   = each.key == "blue" && var.initial_image_tag != null ? 1 : 0
+  desired_count   = local.initial_tasks[each.key]
 
   health_check_grace_period_seconds = 30
 
@@ -227,4 +228,48 @@ resource "aws_ecs_service" "slot" {
   # A service can only use a target group that is attached to a listener, and its
   # tasks can only start while the role still has its permissions.
   depends_on = [aws_lb_listener_rule.app, aws_iam_role_policy.execution]
+}
+
+# --- Automatic scaling ------------------------------------------------------
+
+# DeployHub turns scaling on for the slot with traffic and off for the other one.
+# An idle slot needs a minimum of 0: with more, AWS would start its old version again.
+resource "aws_appautoscaling_target" "slot" {
+  for_each = var.max_tasks > 1 ? aws_ecs_service.slot : {}
+
+  service_namespace  = "ecs"
+  scalable_dimension = "ecs:service:DesiredCount"
+  resource_id        = "service/${reverse(split("/", var.cluster_arn))[0]}/${each.value.name}"
+  min_capacity       = local.initial_tasks[each.key]
+  max_capacity       = var.max_tasks
+
+  suspended_state {
+    dynamic_scaling_in_suspended  = local.initial_tasks[each.key] == 0
+    dynamic_scaling_out_suspended = local.initial_tasks[each.key] == 0
+    scheduled_scaling_suspended   = local.initial_tasks[each.key] == 0
+  }
+
+  lifecycle {
+    ignore_changes = [min_capacity, suspended_state]
+  }
+}
+
+resource "aws_appautoscaling_policy" "cpu" {
+  for_each = aws_appautoscaling_target.slot
+
+  name               = "${var.name}-${each.key}-cpu"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = each.value.service_namespace
+  scalable_dimension = each.value.scalable_dimension
+  resource_id        = each.value.resource_id
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = var.target_cpu_percent
+    scale_out_cooldown = 60
+    scale_in_cooldown  = 120
+
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+  }
 }

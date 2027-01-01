@@ -7,6 +7,7 @@ output "deployment" {
     log_group         = aws_cloudwatch_log_group.app.name
     services          = { for slot, service in aws_ecs_service.slot : slot => service.name }
     target_group_arns = { for slot, group in aws_lb_target_group.slot : slot => group.arn }
+    max_tasks         = var.max_tasks > 1 ? var.max_tasks : null
   }
 }
 
@@ -18,6 +19,11 @@ output "target_group_arn_suffixes" {
 output "service_arns" {
   description = "ARNs of the blue and green services."
   value       = [for service in aws_ecs_service.slot : service.arn]
+}
+
+output "scalable_target_arns" {
+  description = "ARNs of the scaling settings of both slots. Empty without automatic scaling."
+  value       = [for target in aws_appautoscaling_target.slot : target.arn]
 }
 
 output "execution_role_arn" {

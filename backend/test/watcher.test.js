@@ -207,15 +207,19 @@ test('AWS: metrics combine both slots, cover all pages and are read at most once
   const t = [new Date(60_000), new Date(120_000)];
   aws.metrics = {
     requests_blue: [[t[0], 10], [t[1], 20]], requests_green: [[t[1], 5]],
+    errors_blue: [[t[1], 2]], errors_loadbalancer: [[t[0], 7], [t[1], 5]], tasks_blue: [[t[1], 1]], tasks_green: [[t[1], 2]],
     latency_blue: [[t[1], 0.05]], latency_green: [[t[1], 0.2]],
   };
   const range = { from: t[0], to: t[1] };
   const charts = Object.fromEntries((await driver.metrics(project, range)).map((c) => [c.id, c.points]));
   assert.deepEqual(charts.requests, [[60_000, 10], [120_000, 25]]);
   assert.deepEqual(charts.latency, [[120_000, 200]], 'the slower slot, in milliseconds');
-  assert.deepEqual(charts.errors, []);
+  assert.deepEqual(charts.errors, [[60_000, 7], [120_000, 7]], 'errors of the app and of the load balancer');
+  assert.deepEqual(charts.tasks, [[120_000, 3]]);
+  assert.deepEqual(charts.memory, []);
   const query = (id) => Object.fromEntries(aws.metricQueries.find((q) => q.Id === id).MetricStat.Metric.Dimensions.map((d) => [d.Name, d.Value]));
   assert.deepEqual(query('requests_green'), { LoadBalancer: 'app/deployhub-dev/1', TargetGroup: 'targetgroup/sample-app-dev-green/bbbb' });
+  assert.deepEqual(query('errors_loadbalancer'), { LoadBalancer: 'app/deployhub-dev/1' });
   assert.deepEqual(query('cpu_blue'), { ClusterName: 'deployhub-dev', ServiceName: 'sample-app-dev-blue' });
   const calls = aws.calls.length;
   await driver.metrics(project, range);

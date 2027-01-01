@@ -56,6 +56,12 @@ variable "initial_image_tag" {
   default     = null
 }
 
+variable "max_tasks" {
+  description = "Most tasks that automatic scaling may run. Each one is billed while it runs. 1 turns scaling off."
+  type        = number
+  default     = 3
+}
+
 variable "existing_execution_role_arn" {
   description = "Existing role for starting tasks, for accounts that forbid creating roles, such as AWS Academy."
   type        = string

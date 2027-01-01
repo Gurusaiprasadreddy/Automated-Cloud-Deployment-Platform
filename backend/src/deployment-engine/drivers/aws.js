@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { ApplicationAutoScalingClient, RegisterScalableTargetCommand } from '@aws-sdk/client-application-auto-scaling';
 import { CloudWatchClient, GetMetricDataCommand } from '@aws-sdk/client-cloudwatch';
 import { CloudWatchLogsClient, DescribeLogStreamsCommand, GetLogEventsCommand } from '@aws-sdk/client-cloudwatch-logs';
 import { DescribeImagesCommand, ECRClient } from '@aws-sdk/client-ecr';
@@ -23,10 +24,12 @@ const TASK_FIELDS = [
 
 const sum = (a, b) => a + b;
 // During a release both slots report. Counts are added; for the rest the worse slot is shown.
+// `loadBalancerName` adds answers the load balancer gives itself, such as 502 and 503 when no task works.
 const METRICS = [
   { id: 'requests', label: 'Requests', unit: 'per minute', namespace: 'AWS/ApplicationELB', name: 'RequestCount', stat: 'Sum', merge: sum },
-  { id: 'errors', label: 'Server errors', unit: 'per minute', namespace: 'AWS/ApplicationELB', name: 'HTTPCode_Target_5XX_Count', stat: 'Sum', merge: sum },
+  { id: 'errors', label: 'Server errors', unit: 'per minute', namespace: 'AWS/ApplicationELB', name: 'HTTPCode_Target_5XX_Count', stat: 'Sum', merge: sum, loadBalancerName: 'HTTPCode_ELB_5XX_Count' },
   { id: 'latency', label: 'Response time, 95th percentile', unit: 'ms', namespace: 'AWS/ApplicationELB', name: 'TargetResponseTime', stat: 'p95', merge: Math.max, scale: 1000 },
+  { id: 'tasks', label: 'Healthy tasks', unit: '', namespace: 'AWS/ApplicationELB', name: 'HealthyHostCount', stat: 'Maximum', merge: sum },
   { id: 'cpu', label: 'CPU', unit: '%', namespace: 'AWS/ECS', name: 'CPUUtilization', stat: 'Average', merge: Math.max },
   { id: 'memory', label: 'Memory', unit: '%', namespace: 'AWS/ECS', name: 'MemoryUtilization', stat: 'Average', merge: Math.max },
 ];
@@ -44,6 +47,7 @@ function defaultClients(region) {
     cloudwatch: new CloudWatchClient(options),
     logs: new CloudWatchLogsClient(options),
     sns: new SNSClient(options),
+    scaling: new ApplicationAutoScalingClient(options),
   };
 }
 
@@ -206,12 +210,16 @@ export class AwsDriver {
   async checkHealth(ctx) {
     const targets = await this.#targets(ctx.project, ctx.slot);
     const healthy = targets.filter((t) => t.TargetHealth.State === 'healthy');
-    const problem = targets.find((t) => t.TargetHealth.State !== 'healthy')?.TargetHealth;
+    // Tasks that automatic scaling has just added are not judged yet. Before the switch every task must have a verdict.
+    const counted = ctx.deployment?.status === 'baking' ? targets.filter((t) => t.TargetHealth.State !== 'initial') : targets;
+    const problem = counted.find((t) => t.TargetHealth.State !== 'healthy')?.TargetHealth;
     const summary = targets.length ? `${healthy.length} of ${targets.length} tasks healthy` : 'no tasks are registered';
     // A live service still works while ECS replaces one of several tasks. A new version must be healthy completely.
-    const enough = ctx.watching ? 1 : targets.length;
+    const enough = ctx.watching ? 1 : counted.length;
     return {
       healthy: healthy.length > 0 && healthy.length >= enough,
+      // The load balancer has already checked twice, so this needs no second opinion.
+      certain: targets.every((t) => t.TargetHealth.State === 'unhealthy'),
       detail: problem ? `${summary} (${problem.Description ?? problem.Reason ?? problem.State})` : summary,
     };
   }
@@ -220,9 +228,16 @@ export class AwsDriver {
     await this.#sendTrafficTo(ctx, ctx.slot);
   }
 
+  async afterSwitch(ctx) {
+    await this.#scaleOnly(ctx, ctx.slot);
+  }
+
   async rollback(ctx) {
     // Traffic first: users must recover before anything is stopped.
-    if (ctx.previous) await this.#sendTrafficTo(ctx, ctx.previous.slot);
+    if (ctx.previous) {
+      await this.#sendTrafficTo(ctx, ctx.previous.slot);
+      await this.#scaleOnly(ctx, ctx.previous.slot);
+    }
     await this.#stop(ctx, ctx.slot);
   }
 
@@ -239,18 +254,20 @@ export class AwsDriver {
       ? { ClusterName: target.cluster, ServiceName: target.services[slot] }
       : { LoadBalancer: loadBalancer, TargetGroup: target.targetGroupArns[slot].split(':').at(-1) });
 
+    const query = (m, source, MetricName, names) => ({
+      Id: `${m.id}_${source}`,
+      MetricStat: {
+        Metric: { Namespace: m.namespace, MetricName, Dimensions: Object.entries(names).map(([Name, Value]) => ({ Name, Value })) },
+        Period: 60, Stat: m.stat,
+      },
+    });
     const input = {
       StartTime: from, EndTime: to, ScanBy: 'TimestampAscending',
-      MetricDataQueries: METRICS.flatMap((m) => ['blue', 'green'].map((slot) => ({
-        Id: `${m.id}_${slot}`,
-        MetricStat: {
-          Metric: {
-            Namespace: m.namespace, MetricName: m.name,
-            Dimensions: Object.entries(dimensions(m.namespace, slot)).map(([Name, Value]) => ({ Name, Value })),
-          },
-          Period: 60, Stat: m.stat,
-        },
-      }))),
+      MetricDataQueries: METRICS.flatMap((m) => [
+        query(m, 'blue', m.name, dimensions(m.namespace, 'blue')),
+        query(m, 'green', m.name, dimensions(m.namespace, 'green')),
+        ...(m.loadBalancerName ? [query(m, 'loadbalancer', m.loadBalancerName, { LoadBalancer: loadBalancer })] : []),
+      ]),
     };
     const merged = new Map(METRICS.map((m) => [m.id, new Map()]));
     let NextToken;
@@ -313,8 +330,37 @@ export class AwsDriver {
     await ctx.log(`Load balancer sends 100% of traffic to ${slot}`);
   }
 
+  /** The other slot keeps its tasks for a rollback. */
+  async #scaleOnly(ctx, slot) {
+    await this.#setScaling(ctx, slot, true);
+    await this.#setScaling(ctx, otherSlot(slot), false);
+  }
+
+  /**
+   * Automatic scaling follows the traffic. Each call also moves the task count into the allowed range,
+   * so the minimum of an idle slot must be 0, or AWS would start the old version there again.
+   */
+  async #setScaling(ctx, slot, on) {
+    const { scaling, target } = this.#aws(ctx.project);
+    if (!target.maxTasks) return;
+    try {
+      await scaling.send(new RegisterScalableTargetCommand({
+        ServiceNamespace: 'ecs',
+        ScalableDimension: 'ecs:service:DesiredCount',
+        ResourceId: `service/${target.cluster}/${target.services[slot]}`,
+        MinCapacity: on ? 1 : 0,
+        SuspendedState: { DynamicScalingInSuspended: !on, DynamicScalingOutSuspended: !on, ScheduledScalingSuspended: !on },
+      }));
+    } catch (err) {
+      if (isConnectionError(err)) throw err;
+      // Visitors are served without it, so it is no reason to undo or stop a release.
+      await ctx.log(`Could not turn automatic scaling ${on ? 'on' : 'off'} for ${slot}: ${err.message}`, 'warn');
+    }
+  }
+
   async #stop(ctx, slot) {
     const { ecs, target } = this.#aws(ctx.project);
+    await this.#setScaling(ctx, slot, false);
     await ecs.send(new UpdateServiceCommand({ cluster: target.cluster, service: target.services[slot], desiredCount: 0 }));
     await ctx.log(`Stopping tasks in ${target.services[slot]}`);
   }

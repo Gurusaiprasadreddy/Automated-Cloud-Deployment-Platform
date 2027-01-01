@@ -11,10 +11,12 @@ export const target = {
   task_family: 'sample-app-dev',
   repository_url: '123456789012.dkr.ecr.ap-south-1.amazonaws.com/deployhub/sample-app',
   log_group: '/deployhub/sample-app-dev',
+  max_tasks: 3,
 };
 export const awsFields = {
   cluster: target.cluster, services: target.services, targetGroupArns: target.target_group_arns,
   listenerRuleArn: target.listener_rule_arn, taskFamily: target.task_family, repositoryUrl: target.repository_url,
+  maxTasks: target.max_tasks,
 };
 export const sha = (digit) => String(digit).repeat(40);
 const error = (name, message = name) => Object.assign(new Error(message), { name });
@@ -32,12 +34,14 @@ export class FakeAws {
   metricQueries = [];
   offline = false; // true: no request reaches AWS, as when DeployHub loses its connection
   mixed = []; // traffic switches to a slot that still ran tasks of an older version
+  scaling = { blue: { min: 0, on: false }, green: { min: 0, on: false } };
+  starting = 0; // tasks of the slot with traffic that automatic scaling has just added
   failing = 0; // tasks of an otherwise healthy slot that fail their checks
 
   createClients = (region) => {
     this.region = region;
     const client = { send: async (command) => this.#handle(command.constructor.name.replace('Command', ''), command.input) };
-    return { ecs: client, elb: client, ecr: client, cloudwatch: client, logs: client, sns: client };
+    return { ecs: client, elb: client, ecr: client, cloudwatch: client, logs: client, sns: client, scaling: client };
   };
 
   publish(tag, behaviour = 'healthy') { this.images.set(tag, behaviour); }
@@ -121,6 +125,7 @@ export class FakeAws {
           // A task that exited is deregistered, and its replacement is not checked yet.
           ...Array.from({ length: this.images.get(this.image(slot)) === 'exit' && this.weights[slot] ? 0 : this.services[slot].desired }, (_, i) => ({ TargetHealth: i < this.failing ? { State: 'unhealthy' } : TargetHealth })),
           ...Array.from({ length: this.services[slot].old?.running ?? 0 }, () => ({ TargetHealth: { State: 'healthy' } })),
+          ...Array.from({ length: this.weights[slot] ? this.starting : 0 }, () => ({ TargetHealth: { State: 'initial', Reason: 'Elb.RegistrationInProgress' } })),
           { TargetHealth: { State: 'draining' } }, // leftovers must be ignored
         ] };
       }
@@ -134,6 +139,13 @@ export class FakeAws {
         if (this.services[this.traffic()].old?.running) this.mixed.push(this.traffic());
         this.onSwitch?.();
         return {};
+      case 'RegisterScalableTarget': {
+        const slot = this.#slotOf(target.services, input.ResourceId.split('/')[2]);
+        this.scaling[slot] = { min: input.MinCapacity, on: !input.SuspendedState.DynamicScalingInSuspended && !input.SuspendedState.DynamicScalingOutSuspended };
+        // As on real AWS: every update moves the task count into the allowed range, also while suspended.
+        this.services[slot].desired = Math.max(this.services[slot].desired, input.MinCapacity);
+        return {};
+      }
       case 'Publish':
         if (!/^[\x20-\x7e]{1,99}$/.test(input.Subject)) throw error('InvalidParameterException', 'Invalid parameter: Subject');
         this.messages.push(input);

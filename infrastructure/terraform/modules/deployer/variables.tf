@@ -8,6 +8,12 @@ variable "service_arns" {
   type        = list(string)
 }
 
+variable "scalable_target_arns" {
+  description = "Scaling settings the role may change. Empty without automatic scaling."
+  type        = list(string)
+  default     = []
+}
+
 variable "listener_rule_arn" {
   description = "Load balancer rule the role may change."
   type        = string
