@@ -94,9 +94,10 @@ export class AwsDriver {
     const sha = deployment.commit?.sha;
 
     if (!sha) {
-      const tag = await this.#newestImage(project);
-      await ctx.log(`Using the newest published image, commit ${tag.slice(0, 12)}`);
-      return { imageUri: `${target.repositoryUrl}:${tag}` };
+      const newest = await this.newestImage(project);
+      if (!newest) throw new Error('No published image was found in Amazon ECR. Run the GitHub Actions build first.');
+      await ctx.log(`Using the newest published image, commit ${newest.sha.slice(0, 12)}`);
+      return { imageUri: `${target.repositoryUrl}:${newest.sha}`, commit: { sha: newest.sha } };
     }
 
     await ctx.log(`Waiting for GitHub Actions to publish the image for commit ${sha.slice(0, 12)}`);
@@ -126,7 +127,7 @@ export class AwsDriver {
     }
   }
 
-  async #newestImage(project) {
+  async newestImage(project) {
     const { ecr, target } = this.#aws(project);
     const images = [];
     let nextToken;
@@ -137,10 +138,10 @@ export class AwsDriver {
       images.push(...page.imageDetails ?? []);
       nextToken = page.nextToken;
     } while (nextToken);
-    images.sort((a, b) => b.imagePushedAt - a.imagePushedAt);
-    const tag = images.flatMap((i) => i.imageTags ?? []).find((t) => COMMIT_TAG.test(t));
-    if (!tag) throw new Error('No published image was found in Amazon ECR. Run the GitHub Actions build first.');
-    return tag;
+    return images
+      .map((i) => ({ sha: i.imageTags?.find((t) => COMMIT_TAG.test(t)), pushedAt: i.imagePushedAt }))
+      .filter((i) => i.sha)
+      .sort((a, b) => b.pushedAt - a.pushedAt)[0] ?? null;
   }
 
   /** Finds a release that was started outside DeployHub, such as Terraform's initial image. */

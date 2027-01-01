@@ -2,12 +2,17 @@
 
 With `DEPLOY_DRIVER=aws`, DeployHub releases to the ECS services created by Terraform. The driver is tested against an in-memory fake of AWS.
 
-**One release has run on a real AWS account, on 1 January 2027, and it did not finish cleanly.** Traffic moved to the new version, then DeployHub's own internet connection failed. It exposed two faults, which are fixed and covered by tests but have not been tried on real AWS since:
+**Three releases have run on a real AWS account, all on 1 January 2027:**
 
-- A lost connection counted as a broken release, and the rollback gave up when it could not reach AWS. Now DeployHub waits for the connection and then continues.
-- ECS started a task of the slot's old version next to the new one, so some visitors still got the old version for up to 28 seconds after the switch. Now the old version is removed from the slot before anything starts there.
+| Release | Result | Total time | Both versions answering |
+|---|---|---|---|
+| First attempt | Failed: traffic moved, then DeployHub's own connection was lost and the rollback could not reach AWS | - | up to 28 s |
+| To a newer version | Succeeded | 3 min 42 s | 0.4 s |
+| Back to the earlier version | Succeeded | 3 min 53 s | 0.7 s |
 
-No downtime figure can be taken from that release, because the measuring computer was offline.
+The first attempt exposed two faults, which were fixed before the other two: a lost connection counted as a broken release, and ECS started the slot's old version next to the new one. The second fix is confirmed on AWS. The first is covered by tests only, because the connection held.
+
+During the last two releases, AWS counted 12,579 visitor requests and no server errors. It cannot count requests that never arrived, and two releases are too few for a claim about downtime. Traffic follows about 14 seconds after the load balancer rule changes; until then visitors get the old version. Rollback has not been tried on AWS.
 
 ## What happens in a release
 
@@ -58,9 +63,11 @@ Restart DeployHub. No AWS keys belong in `.env`.
 terraform output -json sample_app
 ```
 
-**4. Connect GitHub.** Add the webhook shown in Settings, with the events **Pushes** and **Workflow runs**. GitHub must be able to reach DeployHub; see the README.
+**4. Push to `main`.** Nothing else is needed: every 30 seconds DeployHub looks for a new image in ECR, and releases it. This works on a computer that GitHub cannot reach. Images that existed before the target was saved are not released, and a version that failed is not tried again. Turn it off under Settings with **Release every push automatically**.
 
-Then push to `main`, or press **Deploy newest image**.
+A GitHub webhook is optional. With it, a release appears while GitHub is still building, and a failed build is shown. GitHub must then be able to reach DeployHub; see the README.
+
+To release without a push, press **Deploy newest image**.
 
 ## Good to know
 

@@ -41,6 +41,14 @@ function Slots({ live, current, watch }) {
   );
 }
 
+function ImageWatch({ project, images }) {
+  if (!project.autoDeploy) return <p className="muted">New images are not released automatically. Turn this on under Settings.</p>;
+  if (!images) return null;
+  return images.error
+    ? <p className="warn-note">Could not look for new images in Amazon ECR, trying again: {images.error}</p>
+    : <p className="muted">A push to {project.repo.branch} is released automatically. Last looked for a new image: {dateTime(images.checkedAt)}</p>;
+}
+
 function DeployControls({ projectId, driver, scenarios, ready, onDeployed }) {
   const [scenario, setScenario] = useState('healthy');
   const { run, pending, error } = useAction(async () => {
@@ -144,7 +152,8 @@ function Settings({ data, reload }) {
   return (
     <>
       {data.driver === 'aws' && <AwsTarget project={project} onSaved={reload} />}
-      <div className="panel"><h2>GitHub webhook</h2>
+      <div className="panel"><h2>GitHub webhook{data.driver === 'aws' && ' (optional)'}</h2>
+        {data.driver === 'aws' && <p>Pushes are released without it. With it, a release also appears while GitHub is still building, and failed builds are shown.</p>}
         <WebhookSetup project={project} webhook={webhook} />
         <ErrorNote error={rotate.error} />
         <button onClick={rotate.run} disabled={rotate.pending}>Generate new secret</button>
@@ -177,7 +186,7 @@ export function Project() {
   const refresh = () => { history.reload(); details.reload(); };
 
   if (!data) return error ? <ErrorNote error={error} /> : <p className="muted">Loading…</p>;
-  const { project, stats, driver, scenarios, url, watch } = data;
+  const { project, stats, driver, scenarios, url, watch, images } = data;
   const needsTarget = driver === 'aws' && !project.aws;
   return (
     <>
@@ -199,6 +208,7 @@ export function Project() {
       {tab === 'releases' && (
         <>
           <Slots live={project.live} current={current} watch={watch} />
+          {driver === 'aws' && project.aws && <ImageWatch project={project} images={images} />}
           {stats.finished > 0 && <StatTiles stats={stats} />}
           <section className="panel"><h2>Deployment history</h2>
             {history.data ? <History deployments={deployments} liveId={project.live?.deployment} onRedeploy={refresh} /> : <p className="muted">Loading…</p>}

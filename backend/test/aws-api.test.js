@@ -47,6 +47,7 @@ test('AWS mode: first account only, target checks, and push to release', async (
   const { project, webhook } = await create('one');
   assert.equal(project.health.bakeSeconds, 120);
   assert.equal(project.aws, null);
+  assert.equal(project.autoDeploy, true);
   const p = `/api/projects/${project._id}`;
   assert.equal((await call('POST', `${p}/deployments`, {})).status, 409, 'no target yet');
 

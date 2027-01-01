@@ -139,6 +139,7 @@ test('a manual deployment uses the newest published commit', async () => {
   const d = await deploy();
   assert.equal(d.status, 'succeeded', d.failure?.reason);
   assert.ok(d.imageUri.endsWith(sha(2)));
+  assert.equal(d.commit.sha, sha(2), 'the history shows which commit it was');
 });
 
 test('AWS errors roll back and are shown', async () => {

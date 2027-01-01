@@ -73,7 +73,7 @@ export class FakeAws {
   #respond(name, input) {
     switch (name) {
       case 'DescribeImages': {
-        const details = [...this.images.keys()].map((tag, i) => ({ imageTags: [tag], imagePushedAt: new Date(i) }));
+        const details = [...this.images.keys()].map((tag, i) => ({ imageTags: [tag], imagePushedAt: new Date(Date.UTC(2027, 0, 1, 0, 0, i)) }));
         if (!input.imageIds) return { imageDetails: details };
         if (!this.images.has(input.imageIds[0].imageTag)) throw error('ImageNotFoundException');
         return { imageDetails: details.filter((d) => d.imageTags[0] === input.imageIds[0].imageTag) };

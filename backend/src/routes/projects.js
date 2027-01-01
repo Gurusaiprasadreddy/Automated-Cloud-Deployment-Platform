@@ -56,6 +56,7 @@ const projectSchema = (defaults) => z.strictObject({
     .regex(/^(\.|[\w][\w.-]*(\/[\w][\w.-]*)*)$/, 'Use a folder inside the repository, such as sample-app, or a dot for the top folder')
     .default('.'),
   autoRecover: z.boolean().default(true),
+  autoDeploy: z.boolean().default(true),
   health: z.strictObject({
     path: z.string().trim().max(200).regex(/^\/\S*$/, 'Must start with / and contain no spaces').default(defaults.path),
     intervalSeconds: int(1, 60).default(defaults.intervalSeconds),
@@ -88,12 +89,12 @@ export async function findProject(req, id) {
   return project;
 }
 
-export function projectRoutes({ config, engine, watcher }) {
+export function projectRoutes({ config, engine, watcher, imageWatcher }) {
   const router = Router();
   const driver = engine.driver.name;
   const schema = projectSchema(healthDefaults(driver));
   const present = (project) => {
-    const { webhookSecret, live, aws, ...rest } = project.toObject();
+    const { webhookSecret, seenImage, live, aws, ...rest } = project.toObject();
     return {
       ...rest,
       live: live?.slot && (live.driver ?? 'simulated') === driver ? live : null, // a simulated release is not live on AWS
@@ -136,6 +137,7 @@ export function projectRoutes({ config, engine, watcher }) {
       driver,
       watch: watcher?.status(project._id) ?? null,
       scenarios: Boolean(engine.driver.supportsScenarios),
+      images: imageWatcher?.status(project._id) ?? null,
       url: project.live?.driver === driver ? await engine.driver.url?.(project) ?? null : null,
     });
   });
@@ -155,6 +157,7 @@ export function projectRoutes({ config, engine, watcher }) {
     const target = parse(awsSchema, req.body);
     // Different services: whatever was live before is not live there.
     if (project.aws?.listenerRuleArn !== target.listenerRuleArn) project.live = undefined;
+    if (project.aws?.repositoryUrl !== target.repositoryUrl) project.seenImage = undefined;
     project.aws = target;
     await project.save().catch(duplicate);
     res.json({ project: present(project) });

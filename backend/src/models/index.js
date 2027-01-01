@@ -27,6 +27,8 @@ const projectSchema = new Schema({
     bakeSeconds: { type: Number, required: true },        // watch period after the traffic switch
   },
   autoRecover: { type: Boolean, default: true }, // replace a live release that stops working
+  autoDeploy: { type: Boolean, default: true }, // release new images without a webhook; AWS driver only
+  seenImage: { sha: String, pushedAt: Date }, // newest image the image watcher has dealt with
   webhookSecret: { type: String, required: true, select: false }, // encrypted
   lastVersion: { type: Number, default: 0 },
   // Where the AWS driver releases to, taken from Terraform's sample_app output.

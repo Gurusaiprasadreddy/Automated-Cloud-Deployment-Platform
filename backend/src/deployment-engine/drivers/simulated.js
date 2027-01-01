@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
  *   switchTraffic(ctx)    send all traffic to ctx.slot
  *   rollback(ctx)         send traffic to ctx.previous (or nowhere), stop ctx.slot
  *   retire(ctx)           stop the old slot after a successful release
+ *   newestImage(project)  optional: -> { sha, pushedAt } of the last published image, or null. Turns on automatic releases
  *   url(project)          optional: -> address of the live release. The engine measures downtime there
  *   destroy(project)      optional: remove everything the driver created for a project
  *   findLive(project)     optional: -> { slot, imageUri } of a release DeployHub did not start, or null

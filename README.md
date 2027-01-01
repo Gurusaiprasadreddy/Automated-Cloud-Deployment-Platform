@@ -2,7 +2,7 @@
 
 DeployHub deploys applications from GitHub using blue-green releases. It checks each new version before and after it receives traffic, and returns to the previous version when a check fails.
 
-**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator** by default, or for real in [Docker on your computer](docs/LOCAL-DOCKER.md), which is free. The Terraform code has built a real AWS environment. The AWS driver has made [one real release](docs/AWS-DRIVER.md), which did not finish cleanly; the faults it exposed are fixed but not yet retried on AWS. See the [roadmap](docs/SPEC.md#9-roadmap).
+**Current state:** the platform, dashboard and release engine work. Deployments run on a **simulator** by default, or for real in [Docker on your computer](docs/LOCAL-DOCKER.md), which is free. The Terraform code has built a real AWS environment. The AWS driver has made [two clean releases](docs/AWS-DRIVER.md) there, after a first attempt that failed. Rollback has not been tried on AWS yet. See the [roadmap](docs/SPEC.md#9-roadmap).
 
 ## Run it
 
@@ -28,7 +28,7 @@ Set `TEST_MONGODB_URI` to test against another MongoDB server.
 
 ## Receive real GitHub pushes
 
-GitHub must be able to reach the API. Start a tunnel to port 4000, set `PUBLIC_URL` in `backend/.env` to the tunnel's address and restart. The project's **Settings** tab shows the webhook values to enter on GitHub. A push then starts a deployment.
+On AWS this is optional, because DeployHub finds new images by itself. Otherwise GitHub must be able to reach the API. Start a tunnel to port 4000, set `PUBLIC_URL` in `backend/.env` to the tunnel's address and restart. The project's **Settings** tab shows the webhook values to enter on GitHub. A push then starts a deployment.
 
 ## Release to Docker on your computer
 

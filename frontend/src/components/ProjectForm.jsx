@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ErrorNote, Field } from './ui.jsx';
 
-export const blankProject = (health) => ({ name: '', repo: { fullName: '', branch: 'main' }, containerPort: 3000, appPath: '.', autoRecover: true, health });
+export const blankProject = (health) => ({ name: '', repo: { fullName: '', branch: 'main' }, containerPort: 3000, appPath: '.', autoRecover: true, autoDeploy: true, health });
 
 const HEALTH_NUMBERS = [
   ['intervalSeconds', 'Seconds between checks', 60],
@@ -18,6 +18,7 @@ export function ProjectForm({ project, driver, submitLabel, onSubmit, pending, e
     containerPort: project.containerPort,
     appPath: project.appPath ?? '.',
     autoRecover: project.autoRecover ?? true,
+    autoDeploy: project.autoDeploy ?? true,
     health: { ...project.health },
   }));
   const bind = (group, key) => ({
@@ -54,6 +55,12 @@ export function ProjectForm({ project, driver, submitLabel, onSubmit, pending, e
           ))}
         </div>
       </details>
+      {driver === 'aws' && (
+        <label className="check">
+          <input type="checkbox" checked={form.autoDeploy} onChange={({ target }) => setForm((f) => ({ ...f, autoDeploy: target.checked }))} />
+          <span>Release every push automatically<small>DeployHub looks for new images in Amazon ECR every 30 seconds. No webhook is needed.</small></span>
+        </label>
+      )}
       <label className="check">
         <input type="checkbox" checked={form.autoRecover} onChange={({ target }) => setForm((f) => ({ ...f, autoRecover: target.checked }))} />
         <span>Repair the live version automatically<small>If it stops working after its release, DeployHub starts it again or goes back to an earlier version.</small></span>

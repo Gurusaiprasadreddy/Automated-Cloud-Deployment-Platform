@@ -38,12 +38,13 @@ flowchart LR
 | Deployment engine | Order of release steps, health decisions, rollback, restart recovery | Built |
 | Simulated driver | Stands in for AWS in development and tests | Built |
 | Docker driver | Real releases to containers on one computer, for demonstrations without a cloud ([guide](LOCAL-DOCKER.md)) | Built and measured |
-| AWS driver | Same interface, using ECS, Elastic Load Balancing and ECR ([guide](AWS-DRIVER.md)) | Built and tested against a fake AWS; [one real release](AWS-DRIVER.md), which did not finish cleanly |
+| AWS driver | Same interface, using ECS, Elastic Load Balancing and ECR ([guide](AWS-DRIVER.md)) | Built and tested against a fake AWS; [two clean releases](AWS-DRIVER.md) on real AWS; rollback not yet tried there |
 | Live watcher | Checks live versions, replaces broken ones, raises alerts ([guide](MONITORING.md)) | Built; measured on local Docker |
 | Monitoring | Charts, app output and alerts, from Docker or CloudWatch | Built; the CloudWatch and SNS parts have not run on real AWS |
-| Build workflow | Test, build, verify, push to ECR ([details](CI.md)) | Built; the push to ECR is untested until AWS exists |
+| Build workflow | Test, build, verify, push to ECR ([details](CI.md)) | Built; every push to `main` publishes an image |
+| Image watcher | Releases each new image found in ECR, so a push needs no webhook | Built; tested against a fake AWS |
 | Build result | GitHub's `workflow_run` webhook tells DeployHub how the build ended | Built |
-| Terraform | Network, cluster, load balancer, registry, CI role, budget ([details](INFRASTRUCTURE.md)) | Written and tested offline; not yet applied |
+| Terraform | Network, cluster, load balancer, registry, CI role, budget ([details](INFRASTRUCTURE.md)) | Applied to a real account; `dev` was switched on and off several times |
 
 ## 3. Release lifecycle (Built)
 
@@ -89,7 +90,7 @@ Limits today: the API must run as **one process**, because the queue worker and 
 | Collection | Main fields | Constraints |
 |---|---|---|
 | `users` | `name`, `email`, `passwordHash` | Unique `email` |
-| `projects` | `owner`, `name`, `repo{fullName, branch}`, `containerPort`, `appPath`, `autoRecover`, `health{…}`, `webhookSecret`, `lastVersion`, `aws{…}`, `live{driver, slot, deployment, version, imageUri, since}` | Unique `owner + name`; an AWS target belongs to one project |
+| `projects` | `owner`, `name`, `repo{fullName, branch}`, `containerPort`, `appPath`, `autoRecover`, `autoDeploy`, `seenImage{sha, pushedAt}`, `health{…}`, `webhookSecret`, `lastVersion`, `aws{…}`, `live{driver, slot, deployment, version, imageUri, since}` | Unique `owner + name`; an AWS target belongs to one project |
 | `builds` | `project`, `sha`, `conclusion`, `url` | Unique `project + sha`; removed after 30 days |
 | `deployments` | `project`, `version`, `trigger`, `commit`, `imageUri`, `slot`, `status`, `active`, `driver`, `trafficSwitched`, `failure{stage, reason}`, `stages[]`, `durationMs`, `rollbackDurationMs`, `traffic{requests, failed, longestOutageMs, observedMs}`, `deliveryId` | Unique `project + version`; one `active` per project; unique `project + deliveryId` |
 | `alerts` | `project`, `deployment`, `at`, `level`, `title`, `detail`, `delivery` | Removed after 90 days |
@@ -131,7 +132,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 
 **Build result (Built).** The push webhook creates the deployment, which waits in `building` until the image tagged with its commit appears in ECR. If the build fails, GitHub's signed `workflow_run` webhook ends the wait at once; otherwise it ends after 15 minutes. This replaced an earlier plan for a separate callback, because it needs no extra endpoint or secret.
 
-## 7. AWS design (Written, not yet applied)
+## 7. AWS design (Built)
 
 | Resource | Design |
 |---|---|
@@ -160,7 +161,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 | Sign-in abuse | 20 sign-in or registration attempts per address in 15 minutes | Built |
 | Webhook secrets | AES-256-GCM at rest, shown once, replaceable | Built |
 | Configuration | Validated at startup; `.env` is ignored by Git | Built |
-| AWS access | Separate IAM roles for builds, DeployHub and task start, limited to project resources | Written; not yet applied |
+| AWS access | Separate IAM roles for builds, DeployHub and task start, limited to project resources | Built |
 | Registration | Closed after the first account unless DeployHub runs on the simulator | Built |
 | Production secrets | AWS Secrets Manager | Planned |
 
@@ -173,10 +174,10 @@ Signing out clears the cookie but does not revoke a copied token before it expir
 | 1. Design | This specification | Reviewed | Draft |
 | 2. Platform | Accounts, projects, webhooks, dashboard; also the engine on a simulator | Tests pass; each simulated failure ends correctly | Built |
 | 3. Build pipeline | Sample application, image, workflow | A push produces a verified image; ECR push is ready to switch on | Built |
-| 4. Infrastructure | Terraform stacks | `apply` and `destroy` both run cleanly; a push publishes to ECR | Code ready; needs an AWS account |
-| 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | Code ready; needs an AWS account |
-| 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | Built and measured on local Docker; AWS part needs an AWS account |
-| 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | Built; email and CloudWatch need an AWS account |
+| 4. Infrastructure | Terraform stacks | `apply` and `destroy` both run cleanly; a push publishes to ECR | Applied; a push publishes to ECR. A full destroy and rebuild is open |
+| 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | Releases work on AWS; starting them from a push is tested offline |
+| 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | Built and measured on local Docker; AWS part open |
+| 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | Built; email open; CloudWatch charts and logs were read once from real AWS |
 | 8. Evaluation | Measured results | Every row in section 10 has data | Local Docker results done, except rebuilding the infrastructure and scaling; AWS results open |
 
 ## 10. Evaluation plan
