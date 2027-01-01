@@ -8,6 +8,7 @@ import { exec } from '../exec.js';
 const PROXY_IMAGE = 'nginx:stable-alpine';
 const FIRST_PORT = 8100;
 const LAST_PORT = 8199;
+const PORT_TAKEN = /port is already allocated|ports are not available|address already in use/i;
 const SLOT_PATH = '/.deployhub/slot'; // answered by the proxy itself, so it works whatever state the app is in
 const NOT_FOUND = /No such (container|object|image|network)|not found/i;
 
@@ -226,9 +227,16 @@ export class DockerDriver {
     });
     if (running === 'true') return;
     if (running === 'false') {
-      await this.#docker(['start', names.proxy], { signal });
       this.#ports.delete(String(project._id));
-      return;
+      try {
+        await this.#docker(['start', names.proxy], { signal });
+        return;
+      } catch (err) {
+        // Another program took the port meanwhile. The proxy keeps no data, so a new one can replace it.
+        if (!PORT_TAKEN.test(err.message)) throw err;
+        await ctx.log('The port of the proxy is in use by another program. Choosing a new one', 'warn');
+        await this.#ignoreMissing(['rm', '-f', names.proxy]);
+      }
     }
 
     await this.#docker(['network', 'inspect', names.network]).catch(() => this.#docker(['network', 'create', '--label', names.label, names.network]));
@@ -242,7 +250,7 @@ export class DockerDriver {
         break;
       } catch (err) {
         await this.#ignoreMissing(['rm', '-f', names.proxy]);
-        if (!/port is already allocated|ports are not available|address already in use/i.test(err.message)) throw err;
+        if (!PORT_TAKEN.test(err.message)) throw err;
       }
     }
     this.#ports.delete(String(project._id));

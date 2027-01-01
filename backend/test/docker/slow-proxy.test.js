@@ -32,3 +32,17 @@ test('a proxy that was stopped is given time to start again', async () => {
   await driver.switchTraffic(ctx);
   assert.equal(await slot(), 'blue');
 });
+
+test('a stopped proxy whose port was taken gets another port', async (t) => {
+  const proxy = `deployhub-${project._id}-proxy`;
+  const thief = `deployhub-test-thief-${randomBytes(4).toString('hex')}`;
+  const before = new URL(await driver.url(project)).port;
+  docker('stop', '-t', '1', proxy);
+  // Another test may have been faster. Either way the port is taken.
+  t.after(() => { try { docker('rm', '-f', thief); } catch { /* it never started */ } });
+  try { docker('run', '-d', '--name', thief, '-p', `127.0.0.1:${before}:80`, 'nginx:stable-alpine'); } catch { /* taken already */ }
+
+  await driver.deployCandidate({ ...ctx, slot: 'green', previous: { slot: 'blue' } });
+  assert.notEqual(new URL(await driver.url(project)).port, before);
+  assert.equal(await slot(), 'blue', 'the live version keeps the traffic');
+});
