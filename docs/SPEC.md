@@ -175,10 +175,10 @@ Signing out clears the cookie but does not revoke a copied token before it expir
 | 2. Platform | Accounts, projects, webhooks, dashboard; also the engine on a simulator | Tests pass; each simulated failure ends correctly | Built |
 | 3. Build pipeline | Sample application, image, workflow | A push produces a verified image; ECR push is ready to switch on | Built |
 | 4. Infrastructure | Terraform stacks | `apply` and `destroy` both run cleanly; a push publishes to ECR | Applied; a push publishes to ECR. A full destroy and rebuild is open |
-| 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | Releases work on AWS; starting them from a push is tested offline |
-| 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | Measured on local Docker; on AWS, [each failure was rolled back once](AWS-DRIVER.md). 10 runs of each are open |
+| 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | Done: a push to GitHub releases to AWS |
+| 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | Measured on local Docker and on AWS: [all 20 broken releases were rolled back](AWS-DRIVER.md) |
 | 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | Done on AWS: charts and logs were read, and rollback alerts arrived by email |
-| 8. Evaluation | Measured results | Every row in section 10 has data | Local Docker results done, except rebuilding the infrastructure and scaling; AWS results open |
+| 8. Evaluation | Measured results | Every row in section 10 has data | Releases, rollbacks, downtime and scaling measured on AWS; scaling ran once. Rebuilding the infrastructure is open |
 
 ## 10. Evaluation plan
 

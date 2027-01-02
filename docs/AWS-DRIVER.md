@@ -26,6 +26,25 @@ All 645 failures, out of 25,159 requests, fall in the 46 seconds after the crash
 
 **Later that day, with faster checks,** a normal, a crashing and a repaired version were released during a 20-minute visitor test. The crash was confirmed after 6 seconds instead of 36, and the longest outage fell from 46 to 20 seconds: 279 of 16,773 requests failed. Most of what remains is the time AWS takes to move the traffic back. The normal releases took 3 min 24 s and 3 min 29 s without a failed request. This too is one run of each. Data: [aws-step4-2027-01-01.csv](results/aws-step4-2027-01-01.csv).
 
+**On 2 January 2027, each kind of release ran 10 times,** in turn, while GitHub's computers sent 100,611 requests over two hours. All 30 ended as expected. Times are the median, with the range in brackets:
+
+| Release | Result | Total time | Failed requests |
+|---|---|---|---|
+| Normal | 10 of 10 succeeded | 207 s (195–219) | 11, in 3 of the 10 releases |
+| Never healthy | 10 of 10 rolled back before receiving visitors | 143 s (134–151) | 0 |
+| Crashes after going live | 10 of 10 rolled back | 151 s (145–171) | 3,403; 289 to 424 for each crash |
+
+| In each crash | Median | Range |
+|---|---|---|
+| From the crash until DeployHub decides to roll back | 8.1 s | 6.1–13.0 s |
+| Rollback by DeployHub | 1.5 s | 1.4–4.4 s |
+| From then until visitors get the previous version | 12.7 s | 10.4–16.1 s |
+| **Period with failed requests** | **23.6 s** | **20.8–30.9 s** |
+
+About half of each outage comes after DeployHub has finished, probably while the load balancer applies the change.
+
+**These releases are not zero-downtime.** The 11 failures in normal releases came in three bursts, each shorter than half a second. So did 4 of the 3,403, which came before that version went live. One more request failed after the last release. AWS recorded no server errors in the minutes of the four bursts, which points to the network between GitHub and AWS, but this is not proven. Data: [aws-30-releases-2027-01-02.csv](results/aws-30-releases-2027-01-02.csv).
+
 ## What happens in a release
 
 | Phase | On AWS |
