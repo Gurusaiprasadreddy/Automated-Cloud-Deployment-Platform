@@ -31,7 +31,22 @@ Failed requests do not fail the run, because they are the result. The address mu
 
 The run summary shows the response time and failures of every minute. The number of tasks is in DeployHub's **Healthy tasks** chart. AWS needs a few minutes of high CPU use before it adds a task, and about 15 quiet minutes before it removes one.
 
-The first run on AWS sent 300 requests a second to one task. None of 201,600 failed, and the CPU stayed near 15%, so nothing was scaled. To show scaling with this test, set `target_cpu_percent` to 15 in the environment's Terraform settings; the normal value is 50. "Not sent, too many waiting" in the summary means the test itself reached its limit.
+The first run on AWS sent 300 requests a second to one task. None of 201,600 failed, and the CPU stayed near 15%, so nothing was scaled.
+
+**The second run showed scaling**, with the threshold lowered to 15% and 500 requests a second:
+
+| Time (UTC) | Tasks | What happened |
+|---|---|---|
+| 20:24:33 | 1 | Test started |
+| 20:30:19 | 1 | AWS asked for 3 tasks, about 5 minutes after the CPU passed 15% |
+| 20:30:49 | 3 | All running. CPU use fell from 49% to about 20% for each |
+| 20:38:33 | 3 | Test ended |
+| 20:55:01 | 2 | AWS began to remove tasks, 16 minutes later |
+| 20:58:01 | 1 | Back to normal |
+
+The typical response time stayed at 216 to 219 ms. 14 of 336,000 requests failed, all as dropped connections; AWS counted no server errors. The two runs used very different amounts of CPU for each request, so they do not show the app's capacity. Data: [aws-step4-2027-01-01.csv](results/aws-step4-2027-01-01.csv).
+
+To repeat it, set `target_cpu_percent` to 15 in the environment's Terraform settings; the normal value is 50. "Not sent, too many waiting" in the summary means the test itself reached its limit.
 
 ## Sample application
 

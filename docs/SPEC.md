@@ -150,7 +150,7 @@ Requests and responses are JSON. Errors are `{ "error": string, "details"?: [{ f
 
 **Cost control.** The load balancer and running tasks are charged by the hour even when idle. Tasks run in public subnets, with a security group that admits only the load balancer, which avoids paying for a NAT gateway. The load balancer, the services and the NAT gateway are switched off by default. A `foundation` stack keeps the registry, CI role, state bucket and budget alert; `dev` and `prod` are separate environments. See [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
 
-**Scaling.** AWS Application Auto Scaling keeps the average CPU use near 50%, with 1 to 3 tasks by default. Terraform creates the rules for both slots, and DeployHub turns them on for the slot with traffic only. The idle slot gets a minimum of 0, because AWS moves the task count into the allowed range at every change, which would otherwise start the old version again. DeployHub starts each new version with as many tasks as the running one. On AWS, the rules followed the traffic during releases; [adding a task under load](CI.md#high-traffic-test) is still to be shown.
+**Scaling.** AWS Application Auto Scaling keeps the average CPU use near 50%, with 1 to 3 tasks by default. Terraform creates the rules for both slots, and DeployHub turns them on for the slot with traffic only. The idle slot gets a minimum of 0, because AWS moves the task count into the allowed range at every change, which would otherwise start the old version again. DeployHub starts each new version with as many tasks as the running one. On AWS, the rules followed the traffic during releases, and [tasks were added and removed under load](CI.md#high-traffic-test) with a lowered threshold.
 
 ## 8. Security
 
@@ -177,7 +177,7 @@ Signing out clears the cookie but does not revoke a copied token before it expir
 | 4. Infrastructure | Terraform stacks | `apply` and `destroy` both run cleanly; a push publishes to ECR | Applied; a push publishes to ECR. A full destroy and rebuild is open |
 | 5. AWS driver | Build callback and real releases | A push changes the version served by the ALB | Releases work on AWS; starting them from a push is tested offline |
 | 6. Self-healing | Failure tests on AWS, watching after release | A broken version is rolled back on AWS | Measured on local Docker; on AWS, [each failure was rolled back once](AWS-DRIVER.md). 10 runs of each are open |
-| 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | Built; on AWS, charts and logs were read and both rollback alerts arrived by email |
+| 7. Monitoring | CloudWatch metrics and logs, SNS alerts | A rollback sends an alert | Done on AWS: charts and logs were read, and rollback alerts arrived by email |
 | 8. Evaluation | Measured results | Every row in section 10 has data | Local Docker results done, except rebuilding the infrastructure and scaling; AWS results open |
 
 ## 10. Evaluation plan
