@@ -18,7 +18,7 @@ Stage 2 is skipped until three GitHub variables exist. It never runs for pull re
 `.github/workflows/visitor-test.yml` measures what visitors see while DeployHub releases to AWS. It runs on GitHub's computers, so your own connection cannot distort the result. It only starts by hand:
 
 1. Switch the environment on and copy the `url` output of Terraform.
-2. On GitHub, open Actions > **Visitor test** > **Run workflow**, paste the address and choose the minutes.
+2. On GitHub, open Actions > **Visitor test** > **Run workflow**, paste the address and choose the minutes, up to 150.
 3. Start the releases in DeployHub once the log says so.
 
 It sends about 14 requests a second: 10 over new connections and 4 over connections that stay open. The run summary shows failed requests, the longest outage, response times and when each version first answered. Every request is in the `visitor-test.csv` artifact. Requests to example.com serve as a control: if those fail too, the test's own network had trouble.

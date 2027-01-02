@@ -25,7 +25,7 @@ const slots = (value) => z.object({ blue: value, green: value });
 const awsName = z.string().regex(/^[\w-]{1,255}$/);
 
 /** Accepts the JSON printed by `terraform output -json sample_app`. */
-const awsSchema = z.object({
+export const awsSchema = z.object({
   cluster: awsName,
   services: slots(awsName),
   target_group_arns: slots(arn('elasticloadbalancing', 'targetgroup')),

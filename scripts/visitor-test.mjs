@@ -107,14 +107,24 @@ export function report({ groups, versions, outages }) {
     '| Version | First answer (UTC) | Old version still answered for |', '|---|---|---|',
     ...versions.map((v, i) => `| \`${v.commit}\` | ${time(v.from)} | ${i ? `${(v.oldAnsweredForMs / 1000).toFixed(1)} s` : '-'} |`), '',
     ...(outages.length ? ['| Failures from (UTC) | To | Failed requests |', '|---|---|---|',
-      ...outages.slice(0, 30).map((o) => `| ${time(o.from)} | ${time(o.to)} | ${o.failed} |`), ''] : []),
+      ...outages.slice(0, 60).map((o) => `| ${time(o.from)} | ${time(o.to)} | ${o.failed} |`), ''] : []),
   ].join('\n');
+}
+
+/** GitHub cuts a note after 4096 characters and shows at most 10, so a long report is spread over several. */
+export function notes(text, size = 3500) {
+  const parts = [''];
+  for (const line of text.split('\n')) {
+    if (parts.at(-1).length + line.length > size) parts.push('');
+    parts[parts.length - 1] += `${line}\n`;
+  }
+  return parts.slice(0, 10);
 }
 
 async function main() {
   const url = targetUrl(process.env.TARGET_URL);
   const minutes = Number(process.env.MINUTES);
-  if (!(minutes > 0 && minutes <= 30)) throw new Error('Choose between 1 and 30 minutes');
+  if (!(minutes > 0 && minutes <= 150)) throw new Error('Choose between 1 and 150 minutes');
   const first = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) }).catch((err) => ({ status: err.cause?.code ?? err.name }));
   if (first.status !== 200) throw new Error(`The app does not answer (${first.status}). Is it switched on?`);
 
@@ -122,7 +132,7 @@ async function main() {
   const samples = await visit(url, { durationMs: minutes * 60_000 });
   const text = report(summarise(samples));
   // Also as a note on the run page, which can be read without signing in.
-  if (process.env.GITHUB_ACTIONS) console.log(`::notice title=Visitor test::${text.replaceAll('%', '%25').replaceAll('\n', '%0A')}`);
+  if (process.env.GITHUB_ACTIONS) for (const note of notes(text)) console.log(`::notice title=Visitor test::${note.replaceAll('%', '%25').replaceAll('\n', '%0A')}`);
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
   writeFileSync('visitor-test.csv', ['time,kind,ok,status,ms,commit,error',

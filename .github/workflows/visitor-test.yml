@@ -9,7 +9,7 @@ on:
         required: true
         type: string
       minutes:
-        description: How long to test, from 1 to 30 minutes
+        description: How long to test, from 1 to 150 minutes
         required: true
         default: 12
         type: number
@@ -23,7 +23,7 @@ jobs:
   visit:
     name: Measure what visitors see
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 160
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

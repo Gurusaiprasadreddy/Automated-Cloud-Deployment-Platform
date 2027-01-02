@@ -107,7 +107,7 @@ export class AwsDriver {
     await ctx.log(`Waiting for GitHub Actions to publish the image for commit ${sha.slice(0, 12)}`);
     let missing = 0;
     return this.#poll(ctx, async () => {
-      if (await this.#imageExists(project, sha)) {
+      if (await this.hasImage(project, sha)) {
         await ctx.log('The image is in Amazon ECR');
         return { imageUri: `${target.repositoryUrl}:${sha}` };
       }
@@ -120,7 +120,7 @@ export class AwsDriver {
     });
   }
 
-  async #imageExists(project, tag) {
+  async hasImage(project, tag) {
     const { ecr, target } = this.#aws(project);
     try {
       await ecr.send(new DescribeImagesCommand({ repositoryName: repositoryName(target), imageIds: [{ imageTag: tag }] }));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { report, summarise, targetUrl, visit } from '../../scripts/visitor-test.mjs';
+import { notes, report, summarise, targetUrl, visit } from '../../scripts/visitor-test.mjs';
 
 test('the visitor test only accepts our kind of address', () => {
   assert.equal(targetUrl('http://x-1.ap-south-1.elb.amazonaws.com'), 'http://x-1.ap-south-1.elb.amazonaws.com/api/version');
@@ -39,6 +39,13 @@ test('the visitor test counts failures exactly and notices the switch', async (t
   assert.equal(result.outages[0].failed, sent.failed);
   assert.match(report(result), /\| Failures from/);
   assert.match(report(result), /\| New visitors \| \d+ \| \d+ \|/);
+});
+
+test('a long report is spread over notes without losing a line', () => {
+  const text = Array.from({ length: 200 }, (_, i) => `| line ${i} | ${'x'.repeat(60)} |`).join('\n');
+  const parts = notes(text);
+  assert.ok(parts.length > 1 && parts.every((p) => p.length <= 3600));
+  assert.equal(parts.join(''), `${text}\n`);
 });
 
 test('the visitor test separates a slow switch from a second release', () => {

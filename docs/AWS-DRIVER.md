@@ -39,7 +39,7 @@ All 645 failures, out of 25,159 requests, fall in the 46 seconds after the crash
 
 On a failure, traffic goes back to the old slot first, then the failed tasks are stopped.
 
-A **manual deployment** releases the newest commit found in ECR. **Deploy again** releases an earlier image, as long as ECR still has it.
+A **manual deployment** releases the newest commit found in ECR. **Deploy again** releases an earlier image, as long as ECR still has it. ECR keeps about the newest 20 versions.
 
 ## Set it up
 
@@ -90,6 +90,17 @@ The sample app can break on purpose, and only on AWS, so the broken version pass
 3. Set `FAULT` back to `'none'` and push again.
 
 A crash needs visitors: open the app's address, or start the **Visitor test** workflow, which also measures what visitors notice.
+
+## Repeat the measurements
+
+`backend/scripts/evaluate-aws.js` releases a normal, an unhealthy and a crashing version in turn, 10 times each, and writes the times to a CSV file. It uses images that are already in ECR and its own temporary database, and takes about one and a half hours. Close DeployHub first, so that only one program releases. Run it in `backend`, in Git Bash:
+
+```bash
+AWS_PROFILE=deployhub TARGET_FILE=target.json OUTPUT=results.csv \
+NORMAL=<commit>,<commit> UNHEALTHY=<commit> CRASH=<commit> node scripts/evaluate-aws.js
+```
+
+`target.json` is the output of `terraform output -json sample_app`, and the commits are full SHAs. Start the **Visitor test** for 120 minutes when the script asks for visitors. Switch the app off afterwards.
 
 ## Good to know
 
